@@ -37,3 +37,6 @@ Thumbs.db
 
 # NOTE: models/ (faces_custom.joblib, jersey.pth) and webui/vendor/ ARE intentionally
 # tracked - they ship with the app. .env.template IS tracked; the real .env is not.
+installers/
+Installers/
+packaging/icon.ico
