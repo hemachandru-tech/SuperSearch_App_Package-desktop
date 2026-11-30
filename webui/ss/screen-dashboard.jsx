@@ -64,6 +64,7 @@ function DashboardScreen() {
   if (!d) return <div className="dash"><div className="dash-empty">Loading dashboard…</div></div>;
 
   const k = d.kpis;
+  const canSeeCost = (window.SS_USER || '').trim().toLowerCase() === 'chandru';   // token / rupee cost: chandru only
   const players = showAll ? d.players : d.players.slice(0, 10);
   const maxFiles = Math.max(...d.players.map(p => p.files), 1);
   const sceneNote = (n) => n < k.total ? `${n} of ${k.total} files have this tag` : null;
@@ -92,6 +93,41 @@ function DashboardScreen() {
         <DashKpi label="Errors" value={k.errors} sub="files that failed to tag"
                  tone={k.errors ? 'var(--danger, #D94E57)' : null} />
       </div>
+
+      {/* Gemini usage and cost in rupees (counted from the next tagging run onwards).
+          Shown only to the user "chandru". */}
+      {canSeeCost && (
+      <DashCard title="AI usage and cost" wide
+                note={d.usage.files ? `${d.usage.files} files with token counts` : null}>
+        {d.usage.files === 0 ? (
+          <div className="dash-empty">Token counts and rupee cost are recorded for every file tagged from now on. Run tagging to see them here.</div>
+        ) : (
+          <>
+            <div className="dash-kpis" style={{ marginBottom: 14 }}>
+              <DashKpi label="Total cost" value={'₹' + d.usage.inr.toFixed(2)} sub={`${d.usage.files} files`} />
+              <DashKpi label="Average per file" value={'₹' + d.usage.avg_inr.toFixed(3)} sub="Gemini tokens x price" />
+              <DashKpi label="Input tokens" value={d.usage.input.toLocaleString('en-IN')} />
+              <DashKpi label="Output tokens" value={d.usage.output.toLocaleString('en-IN')} sub="includes thinking" />
+            </div>
+            <div className="dash-table-wrap">
+              <table className="dash-table">
+                <thead><tr><th>File</th><th>Type</th><th>Input tokens</th><th>Output tokens</th><th>Total</th><th>Cost (₹)</th></tr></thead>
+                <tbody>
+                  {d.usage.top.map(u => (
+                    <tr key={u.file}>
+                      <td className="name">{u.file}</td><td>{u.kind}</td>
+                      <td>{u.input.toLocaleString('en-IN')}</td><td>{u.output.toLocaleString('en-IN')}</td>
+                      <td>{u.total.toLocaleString('en-IN')}</td>
+                      <td>{u.inr == null ? '–' : '₹' + Number(u.inr).toFixed(3)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </DashCard>
+      )}
 
       {/* Players against their data */}
       <DashCard title="Players" note={`${d.players.length} players · sorted by files`} wide>

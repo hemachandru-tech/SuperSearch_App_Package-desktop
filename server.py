@@ -86,7 +86,9 @@ def monitor_heartbeat():
         if time.time() - START_TIME > 45.0:
             inactive_duration = time.time() - LAST_HEARTBEAT
             if inactive_duration > 90.0:
-                print(f"[SERVER] No heartbeat received for {int(inactive_duration)} seconds. Shutting down server process...")
+                # (auto-shutdown is disabled below; log once a minute instead of every 5 s)
+                if int(inactive_duration) % 60 < 5:
+                    print(f"[SERVER] No heartbeat received for {int(inactive_duration)} seconds (server kept running).")
                 # os._exit(0) # Disabled to prevent unexpected shutdown
 
 threading.Thread(target=monitor_heartbeat, daemon=True).start()
@@ -99,6 +101,7 @@ class AppState:
     def __init__(self):
         self.db = local_db.LocalDB(paths.data_path("tags.db"))
         self.pipeline = None          # built lazily (loads ML models on first tag run)
+        self.job_error = ""           # why the last tagging job failed (shown in the UI)
         self.loading_models = False
         self._state_file = paths.data_path("app_state.json")
         self.last_folder = self._load_last_folder()   # remembered across restarts
@@ -116,8 +119,18 @@ class AppState:
         self.last_folder = folder or ""
         try:
             import json
+            # Merge into the existing settings. (This used to overwrite the whole file, which
+            # silently deleted the saved Gemini API key every time tagging was started.)
+            state = {}
+            if os.path.exists(self._state_file):
+                try:
+                    with open(self._state_file, encoding="utf-8") as f:
+                        state = json.load(f) or {}
+                except Exception:
+                    state = {}
+            state["last_folder"] = self.last_folder
             with open(self._state_file, "w", encoding="utf-8") as f:
-                json.dump({"last_folder": self.last_folder}, f)
+                json.dump(state, f)
         except Exception:
             pass
 
@@ -225,6 +238,8 @@ def status():
         pass
     return {
         "api_keys": len(STATE.api_keys()),
+        # Only the first 4 characters are ever sent to the UI; the rest is masked.
+        "api_key_hint": (STATE.api_keys()[0][:4] + "••••••••••••") if STATE.api_keys() else "",
         "gemini_model": model,
         "metadata_backend": metadata_writer.backend_name(),
         "windows_visible_note": "Tags show in Windows Properties for JPEG/TIFF. "
@@ -288,12 +303,15 @@ def start(payload: dict = Body(...)):
     tournament = (payload.get("tournament") or "").strip()
     team = (payload.get("team") or "").strip()
 
+    STATE.job_error = ""
+
     def job():
         try:
             pipe = STATE.ensure_pipeline(ignore_api_key=disable_ai_tags)
             pipe.tag_folder(folder, recursive=recursive, force=force, disable_ai_tags=disable_ai_tags, tournament_context=tournament, team_context=team)
         except Exception as e:
             print(f"[SERVER] Tagging job failed: {e}")
+            STATE.job_error = str(e) or e.__class__.__name__   # surfaced by /api/progress
 
     threading.Thread(target=job, daemon=True).start()
     return {"ok": True, "folder": folder}
@@ -451,6 +469,12 @@ def clear_session():
 
 @app.get("/api/progress")
 def progress():
+    out = _progress_core()
+    out["error"] = STATE.job_error      # non-empty => the last tagging job failed
+    return out
+
+
+def _progress_core():
     if STATE.loading_models:
         return {"running": True, "loading_models": True, "log": ["Loading AI models (first run can take a minute)..."],
                 "total": 0, "done": 0, "ok": 0, "errors": 0, "skipped": 0, "current": "", "finished": False}

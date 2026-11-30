@@ -119,6 +119,10 @@ class VideoProcessor:
         except Exception:
             pass
         
+        # Gemini token usage is counted per video (each video gets its own counter dict).
+        import threading as _threading
+        self._usage_lock = _threading.Lock()
+
         # Processing settings
         self.fps_extract = float(os.getenv('VIDEO_FPS_EXTRACT', '1.0'))
         self.large_video_threshold_gb = float(os.getenv('LARGE_VIDEO_THRESHOLD_GB', '10'))
@@ -571,6 +575,27 @@ class VideoProcessor:
         
         return all_results, frames_with_players
     
+    def _add_usage(self, response, acc=None):
+        """Add one Gemini response's token counts to a video's counter dict `acc`.
+        'output' = everything billed as output (answer + thinking) = total - prompt."""
+        acc = acc if acc is not None else getattr(self._tl, 'usage_acc', None)
+        if acc is None:
+            return
+        try:
+            u = getattr(response, 'usage_metadata', None)
+            if not u:
+                return
+            inp = getattr(u, 'prompt_token_count', 0) or 0
+            total = getattr(u, 'total_token_count', 0) or 0
+            out = (total - inp) if total else (getattr(u, 'candidates_token_count', 0) or 0)
+            with self._usage_lock:
+                acc['input'] += inp
+                acc['output'] += max(out, 0)
+                acc['total'] += total or (inp + max(out, 0))
+                acc['calls'] += 1
+        except Exception:
+            pass
+
     def analyze_frame_llm(self, frame_data: Dict, use_original_frame: bool = False) -> Optional[Dict]:
         """
         Analyze a single frame with Gemini AI
@@ -609,7 +634,8 @@ class VideoProcessor:
                 contents=[prompt, image],
                 config=types.GenerateContentConfig(),
             )
-            
+            self._add_usage(response, frame_data.get('usage_acc'))
+
             return {
                 'frame_info': frame_data['frame_info'],
                 'players': players,
@@ -814,7 +840,8 @@ class VideoProcessor:
                 contents=prompt,
                 config=types.GenerateContentConfig(),
             )
-            
+            self._add_usage(response)
+
             if response and response.text:
                 parsed = self.parse_summary_response(response.text)
                 
@@ -1094,6 +1121,8 @@ class VideoProcessor:
         Process a single video through complete pipeline
         Returns result dict ready for database insertion
         """
+        usage_acc = {'input': 0, 'output': 0, 'total': 0, 'calls': 0}   # this video's Gemini tokens
+        self._tl.usage_acc = usage_acc
         local_file_path = video_info['file_path']
         file_name = video_info['file_name']
         url = video_info['url']
@@ -1174,6 +1203,10 @@ class VideoProcessor:
             # Step 4: AI Analysis
             self.log("STEP 4: AI ANALYSIS")
             self.log("-" * 60)
+            # Tag each frame with this video's token counter (the analysis runs on worker threads).
+            for _fr in list(all_results) + list(frames_with_players):
+                if isinstance(_fr, dict):
+                    _fr['usage_acc'] = usage_acc
             # If no players detected, analyze all frames (including those without players)
             if has_no_players:
                 self.log("  No players detected - analyzing all frames")
@@ -1222,6 +1255,7 @@ class VideoProcessor:
             processing_time = time.time() - start_time
             
             self.log(f"\n{'='*60}")
+            result['usage'] = dict(usage_acc)          # Gemini tokens used by this video
             self.log(f"VIDEO PROCESSED SUCCESSFULLY")
             self.log(f"{'='*60}")
             self.log(f"Players detected: {', '.join(result['player_names'])}")

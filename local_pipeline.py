@@ -571,6 +571,18 @@ class LocalTaggingPipeline:
                 if not segs and transcribe_text:
                     segs = [{"start": None, "end": None, "text": transcribe_text}]
                 record["transcript_json"] = json.dumps(segs, ensure_ascii=False)
+
+                # Gemini usage for this video: tokens, and the cost in Indian rupees.
+                usage = res.get("usage") or {}
+                record["input_tokens"] = usage.get("input", 0)
+                record["output_tokens"] = usage.get("output", 0)
+                record["total_tokens"] = usage.get("total", 0)
+                from modules import pricing
+                _c = pricing.cost(getattr(vp, "model", ""), record["input_tokens"], record["output_tokens"])
+                record["cost_inr"] = _c["inr"] if _c else None
+                self._log(f"  Gemini usage {record['file_name']}: {record['input_tokens']} in / "
+                          f"{record['output_tokens']} out tokens"
+                          + (f" = Rs {_c['inr']:.4f}" if _c else " (price unknown for this model)"))
                 
                 # set datetime/date/time of day
                 record["date_time_original"] = res.get("datetime")
@@ -755,6 +767,12 @@ class LocalTaggingPipeline:
                     record["input_tokens"] = ai.input_tokens
                     record["output_tokens"] = ai.output_tokens
                     record["total_tokens"] = ai.total_tokens
+                    try:
+                        from modules import pricing
+                        _c = pricing.cost(self.cricket.model, ai.input_tokens, ai.output_tokens)
+                        record["cost_inr"] = _c["inr"] if _c else None
+                    except Exception:
+                        pass
                     record["api_key_used"] = (ai.api_key_used or "")[-6:]
                     if ai.status == "error":
                         record["status"] = "error"

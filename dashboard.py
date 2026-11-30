@@ -119,7 +119,27 @@ def build(db_path):
         # how many files actually carry a value for this field (event/mood/action are often blank)
         return sum(v for k, v in counter.items() if k)
 
+    # Gemini usage (only files tagged since token tracking was added have numbers)
+    costed = [r for r in rows if (r["total_tokens"] or 0) > 0]
+    usage_files = []
+    for r in sorted(costed, key=lambda r: -(r["cost_inr"] or 0))[:15]:
+        usage_files.append({
+            "file": r["file_name"],
+            "kind": "Video" if (r["file_name"] or "").rsplit(".", 1)[-1].lower() in VIDEO_EXTS else "Photo",
+            "input": r["input_tokens"] or 0, "output": r["output_tokens"] or 0,
+            "total": r["total_tokens"] or 0, "inr": r["cost_inr"],
+        })
+    usage = {
+        "files": len(costed),
+        "input": sum((r["input_tokens"] or 0) for r in costed),
+        "output": sum((r["output_tokens"] or 0) for r in costed),
+        "inr": round(sum((r["cost_inr"] or 0) for r in costed), 2),
+        "avg_inr": round(sum((r["cost_inr"] or 0) for r in costed) / len(costed), 4) if costed else 0,
+        "top": usage_files,
+    }
+
     return {
+        "usage": usage,
         "kpis": {
             "total": total,
             "photos": total - videos,

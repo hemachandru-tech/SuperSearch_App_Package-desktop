@@ -41,6 +41,7 @@ IMAGE_COLUMNS = [
     "crowd_present",      # from Gemini (Yes/No)
     "caption",            # from Gemini (one descriptive sentence)
     "transcript_json",    # videos: timed speech segments [{start,end,text}] (click-to-seek viewer)
+    "cost_inr",           # Gemini cost for this file in Indian rupees (tokens x price x USD_TO_INR)
     "embedded_tags",      # tags read back from images that were ALREADY tagged before
     "logos_branding",     # from Gemini
     "shot_type",          # from face/EXIF heuristic
@@ -144,7 +145,7 @@ class LocalDB:
     def _init_schema(self):
         with self._lock, self._connect() as conn:
             cols_sql = ",\n                ".join(
-                f"{c} TEXT" if c not in (
+                (f"{c} REAL" if c == "cost_inr" else f"{c} TEXT") if c not in (
                     "no_of_faces", "width", "height", "metadata_written",
                     "input_tokens", "output_tokens", "total_tokens"
                 ) else f"{c} INTEGER"
@@ -166,7 +167,7 @@ class LocalDB:
                     col_type = "INTEGER" if c in (
                         "no_of_faces", "width", "height", "metadata_written",
                         "input_tokens", "output_tokens", "total_tokens"
-                    ) else "TEXT"
+                    ) else ("REAL" if c == "cost_inr" else "TEXT")
                     conn.execute(f"ALTER TABLE images ADD COLUMN {c} {col_type}")
                     print(f"[DB] Added missing column: {c}")
 

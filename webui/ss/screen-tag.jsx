@@ -29,9 +29,13 @@ function TagScreen({ images, onIndexed }) {
 
   const [apiKey, setApiKey] = useState('');
   const [hasKey, setHasKey] = useState(true);
+  const [keyHint, setKeyHint] = useState('');          // first 4 characters of the saved key + mask
+  const [changingKey, setChangingKey] = useState(false); // user chose to replace the saved key
   const [model, setModel] = useState('gemini-3.5-flash-lite');
 
   const tick = useRef(null);
+  const startedAt = useRef(0);                 // when Start Tagging was clicked
+  const [startError, setStartError] = useState('');   // why the last run could not start
 
   // On mount: resume a running job, otherwise default the folder to the LAST one used.
   useEffect(() => {
@@ -40,7 +44,7 @@ function TagScreen({ images, onIndexed }) {
         const p = await window.api.progress();
         const s = await fetch('/api/status').then(r => r.json());
         setTournamentContext(s.tournament || "");
-        setHasKey(s.api_keys > 0);
+        setHasKey(s.api_keys > 0); setKeyHint(s.api_key_hint || '');
         if (p.running) {
           setPhase('running');
           if (p.folder) setPath(p.folder);
@@ -51,7 +55,7 @@ function TagScreen({ images, onIndexed }) {
         const s = await fetch('/api/status').then(r => r.json());
         if (s && s.last_folder) setPath(s.last_folder);
         if (s) {
-            setHasKey(s.api_keys > 0);
+            setHasKey(s.api_keys > 0); setKeyHint(s.api_key_hint || '');
             if (s.gemini_model) setModel(s.gemini_model);
         }
       } catch (err) {}
@@ -68,7 +72,7 @@ function TagScreen({ images, onIndexed }) {
         const p = await window.api.progress();
         const s = await fetch('/api/status').then(r => r.json());
         setTournamentContext(s.tournament || "");
-        setHasKey(s.api_keys > 0);
+        setHasKey(s.api_keys > 0); setKeyHint(s.api_key_hint || '');
         
         if (phase === 'stopping') {
           if (!p.running) {
@@ -77,6 +81,19 @@ function TagScreen({ images, onIndexed }) {
             setTotal(0);
             setLog([]);
           }
+          return;
+        }
+
+        // The server reports why a job failed (e.g. missing Gemini key) — show it and stop waiting.
+        if (p.error) {
+          setStartError(p.error);
+          setPhase('idle');
+          return;
+        }
+        // Nothing is running, nothing is loading, and it's been a while: the job never started.
+        if (!p.running && !p.loading_models && !p.finished && !(p.total > 0) && Date.now() - startedAt.current > 8000) {
+          setStartError('Tagging did not start. Check the folder and your Gemini API key, then try again.');
+          setPhase('idle');
           return;
         }
 
@@ -113,6 +130,8 @@ function TagScreen({ images, onIndexed }) {
 
   async function start() {
     setLog([]);
+    setStartError('');
+    startedAt.current = Date.now();
     setPhase('running');
     setI(0);
     setTotal(0);
@@ -176,7 +195,9 @@ function TagScreen({ images, onIndexed }) {
                 <Icon name="users" size={18} />
                 <input value={teamContext} onChange={e => setTeamContext(e.target.value)} placeholder="Team Context (Optional)" style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }} />
               </div>
-              <button className="btn primary" style={{ minWidth: 140 }} onClick={start} disabled={!path || phase === 'stopping'}>
+              <button className="btn primary" style={{ minWidth: 140 }} onClick={start}
+                disabled={!path || phase === 'stopping' || (!hasKey && !disableAiTags)}
+                title={(!hasKey && !disableAiTags) ? 'Add your Gemini API key below first' : ''}>
               {phase === 'stopping' ? (
                 <span><span className="spin" style={{ display: 'inline-block', width: 14, height: 14, border: '2px solid rgba(255,255,255,0.15)', borderTopColor: '#fff', borderRadius: '50%', animation: 'spin 0.8s linear infinite', marginRight: 6 }} />Stopping...</span>
               ) : (
@@ -185,6 +206,12 @@ function TagScreen({ images, onIndexed }) {
             </button>
             </div>
           </div>
+          {startError && (
+            <div role="alert" style={{ marginTop: 14, padding: '10px 14px', borderRadius: 10, fontSize: 13,
+                                       background: 'rgba(217,78,87,0.10)', border: '1px solid rgba(217,78,87,0.35)', color: 'var(--text)' }}>
+              <b>Tagging could not run.</b> {startError}
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 22, marginTop: 16 }}>
             <Check checked={sub} onChange={setSub} label="Include sub-folders" />
             <Check checked={retag} onChange={setRetag} label="Re-tag photos that are already tagged" />
@@ -196,10 +223,22 @@ function TagScreen({ images, onIndexed }) {
           <div className="md-label" style={{ marginBottom: 8 }}>Gemini API Settings</div>
           {!hasKey && <p style={{ color: 'var(--warn)', fontSize: 13, marginBottom: 10 }}>You need a Gemini API Key to use the AI tagging features.</p>}
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <div className="field" style={{ flex: 2, minWidth: 200 }}>
-              <Icon name="key" size={18} />
-              <input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={hasKey ? "API Key is set (enter to change)" : "Paste your Gemini API key here"} style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }} />
-            </div>
+            {hasKey && !changingKey ? (
+              /* Key already saved once: show only its first 4 characters, masked. Asked for again only if changed. */
+              <div className="field" style={{ flex: 2, minWidth: 200 }}>
+                <Icon name="key" size={18} />
+                <span style={{ flex: 1, fontFamily: 'var(--font-mono)', fontSize: 13 }}>{keyHint}</span>
+                <span style={{ fontSize: 12, color: 'var(--ok, #2E9E6B)', fontWeight: 600, marginRight: 8 }}>Saved</span>
+                <button className="btn ghost sm" onClick={() => setChangingKey(true)}>Change key</button>
+              </div>
+            ) : (
+              <div className="field" style={{ flex: 2, minWidth: 200 }}>
+                <Icon name="key" size={18} />
+                <input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)}
+                       placeholder="Paste your Gemini API key here" style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }} />
+                {hasKey && <button className="btn ghost sm" onClick={() => { setChangingKey(false); setApiKey(''); }}>Cancel</button>}
+              </div>
+            )}
             <div className="field" style={{ flex: 1, minWidth: 150 }}>
               <select value={model} onChange={e => setModel(e.target.value)} style={{ width: '100%', background: 'transparent', border: 'none', color: 'inherit', outline: 'none', fontSize: 13 }}>
                 <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite</option>
@@ -210,8 +249,9 @@ function TagScreen({ images, onIndexed }) {
             <button className="btn" onClick={async () => {
               try {
                 await fetch('/api/settings', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({api_keys: apiKey, gemini_model: model}) });
-                if (apiKey) setHasKey(true);
                 setApiKey('');
+                const s = await fetch('/api/status').then(r => r.json());
+                setHasKey(s.api_keys > 0); setKeyHint(s.api_key_hint || ''); setChangingKey(false);
                 alert("Settings saved. You can now start tagging.");
               } catch (e) {
                 alert("Failed to save settings.");
