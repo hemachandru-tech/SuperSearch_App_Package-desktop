@@ -48,6 +48,7 @@ window.addEventListener('error', function(e) {
 <script type="text/babel" src="ss/screen-players.jsx"></script>
 <script type="text/babel" src="ss/screen-review.jsx"></script>
 <script type="text/babel" src="ss/screen-table.jsx"></script>
+<script type="text/babel" src="ss/screen-dashboard.jsx"></script>
 
 <script type="text/babel">
 const { useState, useEffect, useMemo } = React;
@@ -324,6 +325,7 @@ function App() {
         <main className="main">
           {screen === 'library' && <LibraryScreen images={images} onOpen={openDetail} onStar={starImg} onRefresh={refreshLibrary} />}
           {screen === 'favorites' && <LibraryScreen images={images.filter(i => i.starred)} onOpen={openDetail} onStar={starImg} favoritesOnly />}
+          {screen === 'dashboard' && <DashboardScreen />}
           {screen === 'table' && <TableScreen images={images} onOpen={openDetail} />}
           {screen === 'tag' && <TagScreen images={images} onIndexed={loadData} />}
           {screen === 'players' && <PlayersScreen />}
@@ -351,9 +353,16 @@ function App() {
    session (sessionStorage) and stamped on every activity-log entry. */
 const LOGIN_PASSWORD = 'supersearch@123';
 function LoginGate({ children }) {
-  const [user, setUser] = useState(() => {
-    try { return sessionStorage.getItem('ss_user') || ''; } catch (e) { return ''; }
-  });
+  const [user, setUser] = useState('');
+  const [ready, setReady] = useState(false);   // true once the saved login has been looked up
+  // Resume the saved login (kept by the app server) so the user isn't asked again after
+  // closing and reopening the app. Only Logout clears it.
+  useEffect(() => {
+    fetch('/api/session').then(r => r.json())
+      .then(d => { if (d && d.user) setUser(d.user); })
+      .catch(() => {})
+      .finally(() => setReady(true));
+  }, []);
   const [name, setName] = useState('');
   const [pw, setPw] = useState('');
   const [err, setErr] = useState('');
@@ -362,11 +371,12 @@ function LoginGate({ children }) {
     const u = name.trim();
     if (!u) { setErr('Enter a username.'); return; }
     if (pw !== LOGIN_PASSWORD) { setErr('Incorrect password.'); return; }
-    try { sessionStorage.setItem('ss_user', u); } catch (_) {}
+    fetch('/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: u }) }).catch(() => {});
     window.SS_USER = u;
     window.api.activity({ username: u, actionType: 'login' }).catch(() => {});
     setUser(u);
   }
+  if (!ready) return null;   // brief blank while the saved login is looked up (no login-page flash)
   if (user) { window.SS_USER = user; return children; }
   const field = { width: '100%', padding: '12px 14px', borderRadius: 10, border: '1px solid #d7dde8', background: '#eef3fd', fontSize: 15, boxSizing: 'border-box' };
   return (
@@ -374,6 +384,8 @@ function LoginGate({ children }) {
                   background: 'linear-gradient(135deg,#FFC72C,#FFE27A)', padding: 16 }}>
       <form onSubmit={submit} style={{ width: 360, maxWidth: '100%', background: '#fff', borderRadius: 18,
                                        padding: '32px 26px', boxShadow: '0 20px 60px rgba(0,0,0,0.18)' }}>
+        <img src="logo.png" alt="Super Search" style={{ display: 'block', margin: '0 auto 14px', height: 84, width: 'auto' }}
+             onError={e => { e.currentTarget.style.display = 'none'; }} />
         <h2 style={{ textAlign: 'center', color: '#1E3A8A', margin: '0 0 22px', fontSize: 20 }}>Login to Your Account</h2>
         <input style={field} placeholder="Username" value={name} autoFocus
                onChange={e => { setName(e.target.value); setErr(''); }} />

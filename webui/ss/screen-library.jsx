@@ -123,7 +123,7 @@ function LibraryScreen({ images, onOpen, onStar, onRefresh, favoritesOnly }) {
 
       {/* Search */}
       <div style={{ display: 'flex', gap: 10, marginBottom: 12 }}>
-        <div className="field" style={{ flex: 1, height: 48 }}>
+        <div className="field grad" style={{ flex: 1, height: 48 }}>
           <Icon name="search" size={19} />
           <input value={q} onChange={e => setQ(e.target.value)}
             placeholder='Search captions, players, scenes — try "Dhoni batting", "celebration yellow jersey", "nets"…' />

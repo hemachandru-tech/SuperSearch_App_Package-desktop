@@ -247,7 +247,7 @@ function AppearanceMenu({ theme, accent, accents, onTheme, onAccent }) {
 
 /* ---- Title bar ---- */
 function TitleBar({ screen }) {
-  const names = { library: 'Library', tag: 'Tag photos', review: 'Review Tags', settings: 'Settings', collage: 'Collage Studio', favorites: 'Favourites' };
+  const names = { library: 'Library', dashboard: 'Dashboard', table: 'View Table', tag: 'Tag Photos', players: 'Player Management', review: 'Review Tags', settings: 'Settings', collage: 'Collage Studio', favorites: 'Favourites' };
   // Brand logo: uses webui/logo.png if present; otherwise falls back to the
   // built-in mark + wordmark so the header never breaks if the file is missing.
   const [logoOk, setLogoOk] = React.useState(true);
@@ -255,50 +255,52 @@ function TitleBar({ screen }) {
   // stays platform-neutral (the OS draws its own window controls).
   return (
     <div className="titlebar">
-      <div className="brand">
-        {logoOk ? (
-          <img className="brand-logo" src="logo.png" alt="Super Search" onError={() => setLogoOk(false)} />
-        ) : (
-          <span className="mark"><Icon name="search" size={14} stroke={2.2} /></span>
-        )}
-        <span className="wordmark">Super Search Desktop</span>
-      </div>
-      <span className="sep" />
-      <span className="crumb">{names[screen]}</span>
+      {/* Brand and the signed-in user now live in the sidebar; the bar shows where you are. */}
+      <span className="crumb" style={{ marginLeft: 4 }}>{names[screen]}</span>
       <span className="spacer" />
-      {window.SS_USER && (
-        <span style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
-          <span title="Signed in">{window.SS_USER}</span>
-          <button className="btn ghost sm" onClick={() => {
-            const u = window.SS_USER;
-            // Save the logout locally (synced when online), then return to the login page.
-            window.api.activity({ username: u, actionType: 'logout' }).catch(() => {}).finally(() => {
-              try { sessionStorage.removeItem('ss_user'); } catch (e) {}
-              window.SS_USER = '';
-              window.location.reload();
-            });
-          }}>Logout</button>
-        </span>
-      )}
     </div>
   );
 }
+
+/* Sign out: record the logout (synced when online), forget the saved login, show the login page. */
+function ssLogout() {
+  const u = window.SS_USER;
+  const done = () => {
+    fetch('/api/session', { method: 'DELETE' }).catch(() => {}).finally(() => {
+      window.SS_USER = '';
+      window.location.reload();
+    });
+  };
+  if (!u) { done(); return; }
+  window.api.activity({ username: u, actionType: 'logout' }).catch(() => {}).finally(done);
+}
+
 
 /* ---- Sidebar ---- */
 function Sidebar({ screen, setScreen, counts }) {
   // Settings removed for the client-facing prototype (Phase 1 freeze).
   const items = [
     { id: 'library', icon: 'library', label: 'Library', count: counts.library },
+    { id: 'dashboard', icon: 'chart', label: 'Dashboard' },
     { id: 'table', icon: 'grid', label: 'View Table' },
     { id: 'favorites', icon: 'star', label: 'Favourites', count: counts.favorites },
     { id: 'players', icon: 'faces', label: 'Player Management' },
     // { id: 'collage', icon: 'layers', label: 'Collage Studio' },
-    { id: 'tag', icon: 'sparkles', label: 'Tag photos' },
+    { id: 'tag', icon: 'tag', label: 'Tag Photos' },
     { id: 'review', icon: 'faces', label: 'Review Tags', count: counts.review },
   ];
-  const pct = Math.round((counts.tagged / counts.total) * 100);
+  const pct = counts.total ? Math.round((counts.tagged / counts.total) * 100) : 0;
+  const user = window.SS_USER || '';
+  const shownName = user ? user.charAt(0).toUpperCase() + user.slice(1) : '';
+  const [logoOk, setLogoOk] = React.useState(true);
   return (
     <nav className="sidebar">
+      <div className="side-brand">
+        {logoOk
+          ? <img src="logo.png" alt="CSK SuperSearch" onError={() => setLogoOk(false)} />
+          : <span className="mark"><Icon name="search" size={16} stroke={2.2} /></span>}
+        <span>CSK SuperSearch</span>
+      </div>
       <div className="nav-group-label">Workspace</div>
       {items.map(it => (
         <button key={it.id} className={'nav-item' + (screen === it.id ? ' active' : '')} onClick={() => setScreen(it.id)}>
@@ -311,10 +313,16 @@ function Sidebar({ screen, setScreen, counts }) {
       <div className="side-card">
         <div className="row"><span>Photos tagged</span><b>{counts.tagged}/{counts.total}</b></div>
         <div className="bar"><i style={{ width: pct + '%' }} /></div>
-        <div className="row"><span>Needs your review</span><b style={{ color: counts.review ? 'var(--warn)' : 'var(--text)' }}>{counts.review}</b></div>
+        {user && (
+          <div className="side-user">
+            <span className="avatar">{shownName.charAt(0)}</span>
+            <span className="name" title={user}>{shownName}</span>
+            <button className="side-logout" onClick={ssLogout} title="Log out">Logout</button>
+          </div>
+        )}
       </div>
     </nav>
   );
 }
 
-Object.assign(window, { PhotoTile, Spill, Switch, Check, Sel, MultiSel, Chip, ConfBar, TitleBar, Sidebar, AppearanceMenu });
+Object.assign(window, { PhotoTile, Spill, Switch, Check, Sel, MultiSel, Chip, ConfBar, TitleBar, Sidebar, AppearanceMenu, ssLogout });

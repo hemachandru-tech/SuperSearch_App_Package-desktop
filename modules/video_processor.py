@@ -89,7 +89,17 @@ class VideoProcessor:
         self.current_api_key_index = 0
         self.log_callback = None
         from modules import frozen_config as FROZEN
-        self.model = FROZEN.GEMINI_MODEL  # FROZEN (was GEMINI_MODEL env / Settings dropdown)
+        self.model = FROZEN.GEMINI_MODEL  # default: GEMINI_MODEL from .env
+        # Same rule as photos (ai_tags.py): a model saved from the Tag photos dropdown wins.
+        try:
+            import json as _json
+            from modules.paths import data_path as _data_path
+            _sf = _data_path("app_state.json")
+            if os.path.exists(_sf):
+                with open(_sf, encoding="utf-8") as _f:
+                    self.model = (_json.load(_f) or {}).get("gemini_model") or self.model
+        except Exception:
+            pass
         
         # Gemini clients (one per API key)
         self.clients = {key: genai.Client(api_key=key) for key in (api_keys or [])}

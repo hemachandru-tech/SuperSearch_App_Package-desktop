@@ -214,7 +214,7 @@ def index():
 # -------------------------------------------------------------------------
 @app.get("/api/status")
 def status():
-    model = "gemini-3.8-flash"
+    model = FROZEN.GEMINI_MODEL   # the model chosen in .env (GEMINI_MODEL)
     try:
         import json
         with open(STATE._state_file, encoding="utf-8") as f:
@@ -404,6 +404,49 @@ def activity(body: dict = Body(...)):
 @app.get("/api/activity/status")
 def activity_status():
     return {"pending": _activity_log.pending_count()}
+
+
+@app.get("/api/dashboard")
+def dashboard_data():
+    """KPIs, per-player numbers and breakdowns for the Dashboard screen (read-only)."""
+    import dashboard
+    return dashboard.build(STATE.db.db_path)
+
+
+# Signed-in user. Kept in the app's data folder (not the browser) so closing and reopening
+# the app does not ask for the login again. Only Logout clears it.
+def _session_file():
+    return paths.data_path("session.json")
+
+
+@app.get("/api/session")
+def get_session():
+    import json
+    try:
+        with open(_session_file(), encoding="utf-8") as f:
+            return {"user": (json.load(f) or {}).get("user", "")}
+    except Exception:
+        return {"user": ""}
+
+
+@app.post("/api/session")
+def set_session(body: dict = Body(...)):
+    import json
+    user = (body.get("user") or "").strip()
+    if not user:
+        return JSONResponse({"ok": False, "error": "user is required"}, status_code=400)
+    with open(_session_file(), "w", encoding="utf-8") as f:
+        json.dump({"user": user}, f)
+    return {"ok": True}
+
+
+@app.delete("/api/session")
+def clear_session():
+    try:
+        os.remove(_session_file())
+    except FileNotFoundError:
+        pass
+    return {"ok": True}
 
 
 @app.get("/api/progress")

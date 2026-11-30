@@ -42,7 +42,7 @@ echo ==> Icon
 echo ==> Staging
 if exist "%STAGE%" rmdir /s /q "%STAGE%"
 mkdir "%STAGE%\app" "%STAGE%\runtime"
-robocopy . "%STAGE%\app" /E /NFL /NDL /NJH /NJS /XD .venv .git .appwindow Installers packaging cache __pycache__ inputs output bin temp_frames temp_annotated "Mac Exif Tools" /XF *.db *.db-wal *.db-shm *.log app_state.json *.zip *.command *.sh build_windows.bat .env README.txt "Player Recognition Model V1.joblib" "Player Recognition Model V2.joblib" "Player Recognition Model V3*.joblib" "Correction Model V*.joblib" face_corrections.npz >nul
+robocopy . "%STAGE%\app" /E /NFL /NDL /NJH /NJS /XD .venv .git .claude .appwindow Installers packaging cache __pycache__ inputs output bin temp_frames temp_annotated "Mac Exif Tools" /XF *.db *.db-wal *.db-shm *.log app_state.json session.json *.zip *.command *.sh build_windows.bat .env README.txt "Player Recognition Model V1.joblib" "Player Recognition Model V2.joblib" "Player Recognition Model V3*.joblib" "Correction Model V*.joblib" face_corrections.npz >nul
 if errorlevel 8 goto :fail
 copy /y .env.template "%STAGE%\app\.env.template" >nul
 powershell -NoProfile -Command "(Get-Content .env.template) -replace '^GEMINI_API_KEYS=.*','GEMINI_API_KEYS=' | Set-Content '%STAGE%\app\.env'"

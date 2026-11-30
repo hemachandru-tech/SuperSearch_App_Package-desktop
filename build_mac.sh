@@ -46,7 +46,7 @@ rsync -a \
   --exclude 'cache' --exclude 'scratch' --exclude 'temp_frames' --exclude 'temp_annotated' \
   --exclude '__pycache__' --exclude '*.pyc' --exclude 'inputs' --exclude 'output' --exclude 'bin' \
   --exclude '*.db' --exclude '*.db-wal' --exclude '*.db-shm' --exclude '*.log' \
-  --exclude 'app_state.json' --exclude '*.zip' --exclude '*.command' \
+  --exclude 'app_state.json' --exclude 'session.json' --exclude '*.zip' --exclude '*.command' \
   --exclude 'build_mac.sh' --exclude 'build_windows.bat' --exclude 'README.txt' \
   --exclude '.env' --exclude 'models/face_corrections.npz' \
   --exclude 'models/Player Recognition Model V1.joblib' \

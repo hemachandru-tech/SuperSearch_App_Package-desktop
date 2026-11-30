@@ -29,7 +29,7 @@ function TagScreen({ images, onIndexed }) {
 
   const [apiKey, setApiKey] = useState('');
   const [hasKey, setHasKey] = useState(true);
-  const [model, setModel] = useState('gemini-3.8-flash');
+  const [model, setModel] = useState('gemini-3.5-flash-lite');
 
   const tick = useRef(null);
 
@@ -202,10 +202,9 @@ function TagScreen({ images, onIndexed }) {
             </div>
             <div className="field" style={{ flex: 1, minWidth: 150 }}>
               <select value={model} onChange={e => setModel(e.target.value)} style={{ width: '100%', background: 'transparent', border: 'none', color: 'inherit', outline: 'none', fontSize: 13 }}>
-                <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
-                <option value="gemini-1.5-pro-latest">Gemini 1.5 Pro (Latest)</option>
-                <option value="gemini-1.5-flash">Gemini 1.5 Flash</option>
-                <option value="gemini-1.5-pro">Gemini 1.5 Pro</option>
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite</option>
+                <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+                <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite</option>
               </select>
             </div>
             <button className="btn" onClick={async () => {
