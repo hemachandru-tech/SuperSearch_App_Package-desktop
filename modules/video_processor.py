@@ -949,8 +949,18 @@ class VideoProcessor:
         if _WhisperModel is None:
             return None
         if self._whisper_model is None or getattr(self, '_last_whisper_name', None) != name:
+            from modules import hardware
+            hw = hardware.info()["whisper"]       # NVIDIA GPU if present, else the CPU with all cores
             try:
-                self._whisper_model = _WhisperModel(name, device="cpu", compute_type="int8")
+                try:
+                    self._whisper_model = _WhisperModel(name, device=hw["device"], compute_type=hw["compute_type"],
+                                                        cpu_threads=hw["cpu_threads"])
+                except Exception as gpu_err:
+                    if hw["device"] == "cpu":
+                        raise
+                    self.log(f"  GPU speech-to-text unavailable ({gpu_err}); using the CPU instead.")
+                    self._whisper_model = _WhisperModel(name, device="cpu", compute_type="int8",
+                                                        cpu_threads=hw["cpu_threads"])
                 self._last_whisper_name = name
             except Exception as e:
                 self.log(f"  ⚠️ Whisper model load failed: {e}")

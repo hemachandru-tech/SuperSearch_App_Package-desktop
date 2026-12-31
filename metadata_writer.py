@@ -51,23 +51,44 @@ VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
 # -------------------------------------------------------------------------
 # locate exiftool once
 # -------------------------------------------------------------------------
+def _usable(path):
+    """True if `path` exists and can be executed. The bundled macOS ExifTool is a perl script
+    that can lose its execute bit when it is zipped, copied or checked out, so restore it."""
+    if not os.path.exists(path):
+        return False
+    if not os.access(path, os.X_OK):
+        try:
+            os.chmod(path, os.stat(path).st_mode | 0o755)
+        except OSError:
+            return False
+    return os.access(path, os.X_OK)
+
+
 def _find_exiftool():
     """Return path to exiftool, or None.
     Order: PATH → common Homebrew locations (GUI apps launch with a minimal PATH that
     often omits these) → the bundled copy in ./tools (exiftool.exe on Windows, the perl
-    'exiftool' on macOS) so it works even with no Homebrew/PATH at all."""
+    'exiftool' inside "Mac Exif Tools" on macOS) so it works even with no Homebrew/PATH."""
     found = shutil.which("exiftool")
     if found:
         return found
     here = os.path.dirname(os.path.abspath(__file__))
+    if sys.platform == "win32":
+        bundled = (
+            os.path.join(here, "tools", "exiftool.exe"),
+            os.path.join(here, "exiftool.exe"),
+        )
+    else:   # macOS / Linux: never try the Windows .exe
+        bundled = (
+            os.path.join(here, "tools", "Mac Exif Tools", "exiftool"),   # bundled with the Mac app
+            os.path.join(here, "tools", "exiftool"),
+        )
     for cand in (
         "/opt/homebrew/bin/exiftool",          # Apple-Silicon Homebrew
         "/usr/local/bin/exiftool",             # Intel Homebrew / manual install
-        os.path.join(here, "tools", "exiftool.exe"),
-        os.path.join(here, "tools", "exiftool"),
-        os.path.join(here, "exiftool.exe"),
+        *bundled,
     ):
-        if os.path.exists(cand):
+        if _usable(cand):
             return cand
     return None
 

@@ -209,6 +209,10 @@ import activity_log as _activity_log
 _activity_log.start_background_sync()
 
 
+# Work out in the background whether to use a GPU or the CPU (shown on the Tag Photos screen).
+from modules import hardware as _hardware
+_hardware.start_background_detect()
+
 # -------------------------------------------------------------------------
 # pages + static files
 # -------------------------------------------------------------------------
@@ -242,6 +246,7 @@ def status():
         "api_key_hint": (STATE.api_keys()[0][:4] + "••••••••••••") if STATE.api_keys() else "",
         "gemini_model": model,
         "metadata_backend": metadata_writer.backend_name(),
+        "hardware": _hardware.cached_label() or "Detecting hardware…",
         "windows_visible_note": "Tags show in Windows Properties for JPEG/TIFF. "
                                 "PNG/HEIC/RAW are searchable but Windows won't display their tags.",
         "loading_models": STATE.loading_models,

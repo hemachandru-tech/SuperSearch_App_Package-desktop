@@ -345,6 +345,11 @@ class LocalTaggingPipeline:
         with self._lock:
             self.progress["running"] = True
             self.progress["folder"] = folder
+        try:   # shows at the top of the activity log on the Tag Photos screen
+            from modules import hardware
+            self._log(f"Processing on: {hardware.label()}  ({hardware.info()['detail']})")
+        except Exception:
+            pass
 
         if not os.path.isdir(folder):
             self._log(f"ERROR: folder not found: {folder}")

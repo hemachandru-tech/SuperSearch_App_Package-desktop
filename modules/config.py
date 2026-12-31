@@ -88,10 +88,19 @@ def get_face_app():
     global _face_app
     if _face_app is None:
         from insightface.app import FaceAnalysis
-        from modules import paths
-        a = FaceAnalysis(name="buffalo_l", root=paths.insightface_root(),
-                         providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
-        a.prepare(ctx_id=0, det_size=(640, 640))
+        from modules import paths, hardware
+        # GPU when this computer has one (NVIDIA CUDA / Apple CoreML), otherwise the CPU.
+        providers = hardware.info()["onnx_providers"]
+        try:
+            a = FaceAnalysis(name="buffalo_l", root=paths.insightface_root(), providers=providers)
+            a.prepare(ctx_id=0, det_size=(640, 640))
+        except Exception as e:
+            if providers == ["CPUExecutionProvider"]:
+                raise
+            print(f"[config] GPU face recognition unavailable ({e}); using the CPU instead.")
+            a = FaceAnalysis(name="buffalo_l", root=paths.insightface_root(),
+                             providers=["CPUExecutionProvider"])
+            a.prepare(ctx_id=0, det_size=(640, 640))
         _face_app = a
     return _face_app
 

@@ -7,8 +7,9 @@ import torch.nn.functional as F
 # Class names for your model
 class_names = ['Match Jersey', 'Off Field kit', 'Practice Jersey']
 
-# Device setup
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+# Device setup: NVIDIA GPU (cuda) or Apple GPU (mps) when present, otherwise the CPU.
+from modules import hardware
+device = torch.device(hardware.info()["torch_device"])
 
 # Load model function
 def load_model(model_path):
@@ -19,9 +20,18 @@ def load_model(model_path):
     # come entirely from our local model_path below.
     model = resnet50(weights=None)
     model.fc = torch.nn.Linear(model.fc.in_features, len(class_names))
-    model.load_state_dict(torch.load(model_path, map_location=device))
-    model.to(device)
-    model.eval()
+    model.load_state_dict(torch.load(model_path, map_location="cpu"))
+    global device
+    try:
+        model.to(device)
+        model.eval()
+        with torch.no_grad():                      # make sure the GPU really works
+            model(torch.zeros(1, 3, 224, 224, device=device))
+    except Exception as e:
+        print(f"[jersey] {device} unavailable ({e}); using the CPU instead.")
+        device = torch.device("cpu")
+        model.to(device)
+        model.eval()
     return model
 
 # Predict function

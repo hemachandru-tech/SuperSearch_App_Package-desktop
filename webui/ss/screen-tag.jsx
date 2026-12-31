@@ -29,6 +29,13 @@ function TagScreen({ images, onIndexed }) {
 
   const [apiKey, setApiKey] = useState('');
   const [hasKey, setHasKey] = useState(true);
+  const [hardware, setHardware] = useState('');         // which GPU / CPU the app picked
+  useEffect(() => {
+    const load = () => fetch('/api/status').then(r => r.json()).then(s => setHardware(s.hardware || '')).catch(() => {});
+    load();
+    const t = setTimeout(load, 8000);                     // once more: detection finishes shortly after launch
+    return () => clearTimeout(t);
+  }, []);
   const [keyHint, setKeyHint] = useState('');          // first 4 characters of the saved key + mask
   const [changingKey, setChangingKey] = useState(false); // user chose to replace the saved key
   const [model, setModel] = useState('gemini-3.5-flash-lite');
@@ -168,6 +175,11 @@ function TagScreen({ images, onIndexed }) {
           Point Super Search at a folder of photos. Your images stay on your computer — Super Search reads
           each one, recognises the players, and writes searchable tags right into the photo.
         </p>
+        {hardware && (
+          <p style={{ margin: '-14px 0 22px', fontSize: 12.5, color: 'var(--text-3)' }} title="Chosen automatically: GPU if this computer has one, otherwise all CPU cores">
+            <Icon name="cpu" size={13} /> Processing on: {hardware}
+          </p>
+        )}
 
         <div className="tag-card">
           <div className="md-label" style={{ marginBottom: 8 }}>Folder to tag</div>
