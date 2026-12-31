@@ -121,6 +121,11 @@ _cached_class_embeddings = None
 _cached_class_labels = None
 
 
+# When set (Model Testing only), the embedding lookups below read THIS model file instead of the
+# ACTIVE one. None = normal behaviour.
+_MODEL_PATH_OVERRIDE = None
+
+
 def clear_embedding_caches():
     global _cached_class_embeddings, _cached_class_labels
     global _cached_norm_embs, _cached_norm_lbls
@@ -146,6 +151,8 @@ def get_class_embeddings_and_labels():
         db = LocalDB()
         active_path = db.get_active_model_path()
         target_path = active_path if (active_path and os.path.exists(active_path)) else FACE_MODEL_PATH
+        if _MODEL_PATH_OVERRIDE:
+            target_path = _MODEL_PATH_OVERRIDE
         print(f"[FACE DEBUG] Active model path: {active_path}")
         print(f"[FACE DEBUG] Selected model path: {target_path}")
         model_data = joblib.load(target_path)

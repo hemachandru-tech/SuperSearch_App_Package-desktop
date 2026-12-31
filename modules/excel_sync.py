@@ -24,7 +24,7 @@ RETRY_SECONDS = 30.0
 
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
 
-HEADERS = ["File Name", "Folder Path", "Media Type", "Player Names", "Event", "Mood",
+HEADERS = ["File Name", "Folder Path", "Media Type", "Player Names", "Event",
            "Action", "Jersey / Apparel", "Date & Time", "Caption", "Status", "Last Updated"]
 
 _lock = threading.Lock()
@@ -61,7 +61,6 @@ def _rows(db_path):
             "Video" if ext in VIDEO_EXTS else "Photo",
             _clean(d.get("player_names")),
             _clean(d.get("event_type")),
-            _clean(d.get("mood")),
             _clean(d.get("action")),
             jersey,
             _clean(d.get("date_time_original")) or _clean(d.get("date")),

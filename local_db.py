@@ -306,6 +306,18 @@ class LocalDB:
             ).fetchone()
             return dict(row) if row else None
 
+    def get_existing_many(self, file_paths):
+        """{abs_path: {status, updated_at}} for every path already in the library."""
+        out, paths = {}, [os.path.abspath(p) for p in file_paths]
+        with self._lock, self._connect() as conn:
+            for i in range(0, len(paths), 500):
+                chunk = paths[i:i + 500]
+                q = ",".join("?" for _ in chunk)
+                for r in conn.execute(
+                        f"SELECT file_path, status, updated_at FROM images WHERE file_path IN ({q})", chunk):
+                    out[r[0]] = {"status": r[1], "updated_at": r[2]}
+        return out
+
     # ---------------------------------------------------------------
     # insert or update one image's tags
     # ---------------------------------------------------------------

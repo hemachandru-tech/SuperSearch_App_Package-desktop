@@ -219,7 +219,6 @@ function DetailPanel({ rec, onClose, onSave, onStar, onPrev, onNext, hasPrev, ha
       const payload = {
         player_names: draft.playersStr,
         event_type: draft.event,
-        mood: draft.mood,
         action: draft.action,
         location: draft.location,
         jersey_color: draft.jersey,
@@ -410,10 +409,9 @@ function DetailPanel({ rec, onClose, onSave, onStar, onPrev, onNext, hasPrev, ha
               <PlayerPicker value={draft.playersStr} onChange={v => set('playersStr', v)} roster={D.ROSTER || []} />
               <div className="md-two">
                 <SelectField label="Event" value={draft.event} onChange={v => set('event', v)} options={D.EVENTS} />
-                <SelectField label="Mood" value={draft.mood} onChange={v => set('mood', v)} options={D.MOODS} />
+                <SelectField label="Action" value={draft.action} onChange={v => set('action', v)} options={D.ACTIONS} />
               </div>
               <div className="md-two">
-                <SelectField label="Action" value={draft.action} onChange={v => set('action', v)} options={D.ACTIONS} />
                 <SelectField label="Location" value={draft.location} onChange={v => set('location', v)} options={D.LOCATIONS} />
               </div>
               <div className="md-two">

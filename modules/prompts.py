@@ -122,8 +122,9 @@ Examples:
 {"- 'Training Equipment Setup'" if not all_detected_players else "- 'Kohli Sharma Catching Drill'"}
 {"- 'Stadium View'" if not all_detected_players else "- 'Team Celebration Moment'"}
 
-**VIDEO SUMMARY:** (1 sentence, 10-20 words)
-Provide a short, direct description of who is in the video and what they are doing based on the activities observed.
+**VIDEO SUMMARY:** (1-2 short sentences, 15-30 words, simple everyday English)
+Say who is in the video and what they are actually doing, based only on the activities observed in the frames.
+Use easy words. Do NOT describe mood or feelings (no "relaxed", "focused", "neutral").
 {"Do NOT invent player names. Use a generic subject (e.g., 'A player', 'Players')." if not all_detected_players else f"USE EXACTLY THESE NAMES for the players: {players_str}."}
 Format: [Player Names or Generic Subject] is/are seen [activity] [context].
 Examples:
@@ -131,7 +132,11 @@ Examples:
 {"- Players are seen participating in a training session." if not all_detected_players else "- Ruturaj Gaikwad and MS Dhoni are seen batting during a training session."}
 
 **SEARCHABLE KEYWORDS:**
-Provide 8-10 relevant keywords for categorization:
+Provide 8-10 accurate keywords that are clearly visible or happening in the frames:
+the exact action (e.g. batting, bowling, fielding, catching), the setting (e.g. nets, stadium),
+the kit colour/type, and the equipment seen.
+Do NOT include mood or emotion words (relaxed, focused, neutral, calm, happy, tense, etc.).
+Do NOT include guesses; only things you can see.
 [keyword1], [keyword2], [keyword3], etc.
 
 Format your response with clear section headers as shown above.

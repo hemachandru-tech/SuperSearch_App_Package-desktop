@@ -178,7 +178,7 @@ def build_fields(tags: dict):
 
     Field policy:
       - Title       : "<Player Name> - <Action> | <Key Tags>"
-      - Subject     : "<Event> - <Mood> | Tags: <comma-separated tags>"
+      - Subject     : "<Summary> (simple-English caption; replaces the old headline)"
       - Description : "<AI caption>\\n\\nTags: <comma-separated tags>"
       - Comment     : intentionally NOT produced — callers must not embed a comment
       - Keywords    : unchanged (player, apparel, event, mood, action, tournament)
@@ -200,8 +200,7 @@ def build_fields(tags: dict):
     add(tags.get("apparel"))
     # Third tag focus: Event (IPL, Event type)
     add(tags.get("event_type"))
-    # Fourth tag focus: Mood and Action
-    add(tags.get("mood"))
+    # Fourth tag focus: Action (mood tags are no longer used)
     add(tags.get("action"))
     # Tournament/league (from your TOURNAMENT_NAME setting, e.g. "IPL 2026") as a real,
     # searchable tag — so the correct league is always present in the file's keywords.
@@ -216,23 +215,17 @@ def build_fields(tags: dict):
     player = clean(tags.get("player_names"))
     action = clean(tags.get("action"))
     event = clean(tags.get("event_type"))
-    mood = clean(tags.get("mood"))
     tournament = clean(tags.get("tournament"))
     all_tags = ", ".join(keywords)
 
     # ---- TITLE: "<Player Name> - <Action> | <Key Tags>" (key tags = event, mood, tournament) ----
     head = f"{player} - {action}" if (player and action) else (player or action or caption)
-    key_tags = ", ".join(dict.fromkeys(t for t in (event, mood, tournament) if t))
+    key_tags = ", ".join(dict.fromkeys(t for t in (event, tournament) if t))
     title = f"{head} | {key_tags}" if (head and key_tags) else (head or key_tags)
 
-    # ---- SUBTITLE / SUBJECT: "<Event / Match> - <Mood> | Tags: <all tags>" ----
-    sub_head = f"{event} - {mood}" if (event and mood) else (event or mood or tournament)
-    if sub_head and all_tags:
-        subject = f"{sub_head} | Tags: {all_tags}"
-    elif all_tags:
-        subject = f"Tags: {all_tags}"
-    else:
-        subject = sub_head
+    # ---- SUBTITLE / SUBJECT: the Summary (simple-English caption). Replaces the old
+    # "<Event> - <Mood> | Tags: ..." headline. ----
+    subject = caption
 
     # ---- DESCRIPTION: "<AI Caption>\n\nTags: <all tags>" ----
     # Rebuilt from scratch from the current tags on every write, so re-tagging replaces
@@ -306,6 +299,11 @@ def write_metadata(file_path: str, tags: dict):
         video_caption = (tags.get("caption") or "").strip()
         if video_caption:
             description = video_caption
+            # Headline / Subtitle = the Summary ONLY (not the player line above it).
+            if "Summary:" in video_caption:
+                subject = video_caption.split("Summary:", 1)[1].strip()
+            else:
+                subject = video_caption
         if EXIFTOOL_PATH:
             ok, note = _write_video_with_exiftool(file_path, keywords, title, subject, description, author)
             backend = "exiftool(video)"

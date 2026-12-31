@@ -22,8 +22,9 @@ import io
 import sys
 import subprocess
 import threading
+import shutil
 
-from fastapi import FastAPI, Query, Body
+from fastapi import FastAPI, Query, Body, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, FileResponse
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
@@ -208,10 +209,10 @@ except Exception as _e:
 import activity_log as _activity_log
 _activity_log.start_background_sync()
 
-
 # Work out in the background whether to use a GPU or the CPU (shown on the Tag Photos screen).
 from modules import hardware as _hardware
 _hardware.start_background_detect()
+
 
 # -------------------------------------------------------------------------
 # pages + static files
@@ -245,8 +246,8 @@ def status():
         # Only the first 4 characters are ever sent to the UI; the rest is masked.
         "api_key_hint": (STATE.api_keys()[0][:4] + "••••••••••••") if STATE.api_keys() else "",
         "gemini_model": model,
-        "metadata_backend": metadata_writer.backend_name(),
         "hardware": _hardware.cached_label() or "Detecting hardware…",
+        "metadata_backend": metadata_writer.backend_name(),
         "windows_visible_note": "Tags show in Windows Properties for JPEG/TIFF. "
                                 "PNG/HEIC/RAW are searchable but Windows won't display their tags.",
         "loading_models": STATE.loading_models,
@@ -284,18 +285,337 @@ def save_settings(payload: dict = Body(...)):
 # -------------------------------------------------------------------------
 # start tagging (runs in the background)
 # -------------------------------------------------------------------------
+
+# -------------------------------------------------------------------------
+# Model Testing (restricted to the user "Siddharth")
+# Runs the EXISTING player-name identification on ONE chosen model. See modules/model_test.py.
+# -------------------------------------------------------------------------
+_MT_JOBS = {}
+
+
+def _session_user():
+    import json
+    try:
+        with open(_session_file(), encoding="utf-8") as f:
+            return (json.load(f) or {}).get("user", "") or ""
+    except Exception:
+        return ""
+
+
+def _mt_allowed():
+    return "siddharth" in _session_user().lower()
+
+
+def _mt_guard():
+    if not _mt_allowed():
+        return JSONResponse({"error": "Model Testing is only available to Siddharth."}, status_code=403)
+    return None
+
+
+@app.get("/api/model-test/access")
+def mt_access():
+    return {"allowed": _mt_allowed(), "user": _session_user()}
+
+
+@app.get("/api/model-test/models")
+def mt_models():
+    g = _mt_guard()
+    if g: return g
+    from modules import model_test
+    return {"models": model_test.list_models(STATE.db)}
+
+
+@app.post("/api/model-test/upload-model")
+async def mt_upload_model(request: Request, name: str = Query(...)):
+    """Add a NEW model file (.joblib) to the test list. It is only for testing: it is never
+    activated in the app or used for tagging."""
+    g = _mt_guard()
+    if g: return g
+    from modules import model_test
+    try:
+        fname = model_test.safe_model_name(name)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    dest = os.path.join(model_test.uploaded_dir(), fname)
+    tmp = dest + ".part"
+    with open(tmp, "wb") as f:
+        async for chunk in request.stream():
+            f.write(chunk)
+    try:
+        players = model_test.validate_model_file(tmp)
+    except Exception as e:
+        os.remove(tmp)
+        return JSONResponse({"error": f"Could not use this model: {e}"}, status_code=400)
+    os.replace(tmp, dest)
+    return {"ok": True, "id": "up:" + fname, "name": fname[:-7], "players": players}
+
+
+@app.delete("/api/model-test/model")
+def mt_delete_model(id: str = Query(...)):
+    g = _mt_guard()
+    if g: return g
+    from modules import model_test
+    if not id.startswith("up:"):
+        return JSONResponse({"error": "Only uploaded test models can be removed."}, status_code=400)
+    p = os.path.join(model_test.uploaded_dir(), os.path.basename(id[3:]))
+    if os.path.isfile(p):
+        os.remove(p)
+    return {"ok": True}
+
+
+@app.post("/api/model-test/upload")
+async def mt_upload(request: Request, sid: str = Query(...), name: str = Query(...)):
+    """Receive ONE file (raw body). `name` may be a relative path so whole folders keep their layout."""
+    g = _mt_guard()
+    if g: return g
+    from modules import model_test
+    model_test.cleanup_old()
+    rel = os.path.normpath(name.replace("\\", "/")).lstrip("/")
+    if rel.startswith("..") or os.path.splitext(rel)[1].lower() not in (model_test.IMAGE_EXT | model_test.VIDEO_EXT):
+        return JSONResponse({"error": f"Unsupported file: {name}"}, status_code=400)
+    dest = os.path.join(model_test.session_dir(sid), "files", rel)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "wb") as f:
+        async for chunk in request.stream():
+            f.write(chunk)
+    return {"ok": True, "file": rel, "size": os.path.getsize(dest)}
+
+
+@app.post("/api/model-test/run")
+def mt_run(payload: dict = Body(...)):
+    g = _mt_guard()
+    if g: return g
+    from modules import model_test
+    sid, model_id = payload.get("sid", ""), payload.get("model_id", "")
+    model = model_test.resolve(STATE.db, model_id)
+    if not model:
+        return JSONResponse({"error": "Model not found."}, status_code=404)
+    files = model_test.list_uploads(sid)
+    if not files:
+        return JSONResponse({"error": "Upload at least one image or video first."}, status_code=400)
+    if (STATE.pipeline and STATE.pipeline.get_progress().get("running")) or model_test.busy():
+        return JSONResponse({"error": "Tagging or another model test is running. Try again when it finishes."}, status_code=409)
+    base = os.path.join(model_test.session_dir(sid), "files")
+    job = {"state": "running", "model": {k: model[k] for k in ("id", "name", "status", "players")},
+           "total": len(files), "done": 0, "current": "", "results": [], "error": "", "started": time.time()}
+    _MT_JOBS[sid] = job
+
+    def work():
+        try:
+            with model_test.use_model(model["path"]) as le:
+                job["model"]["players"] = len(le.classes_)
+                for i, path in enumerate(files):
+                    rel = os.path.relpath(path, base)
+                    job["current"] = rel
+                    ext = os.path.splitext(path)[1].lower()
+                    t0 = time.time()
+                    try:
+                        if ext in model_test.VIDEO_EXT:
+                            r = model_test.run_video(path, os.path.join(model_test.session_dir(sid), "frames", str(i)))
+                        else:
+                            r = model_test.run_image(path)
+                        r["index"] = i
+                    except Exception as e:
+                        r = {"kind": "error", "index": i, "error": str(e)[:200], "names": []}
+                    r.update({"file": rel, "seconds": round(time.time() - t0, 2)})
+                    job["results"].append(r)
+                    job["done"] = i + 1
+            job["state"] = "done"
+        except Exception as e:
+            job["state"] = "error"; job["error"] = str(e) or e.__class__.__name__
+    threading.Thread(target=work, daemon=True).start()
+    return {"ok": True, "total": len(files)}
+
+
+@app.get("/api/model-test/status")
+def mt_status(sid: str = Query(...)):
+    g = _mt_guard()
+    if g: return g
+    return _MT_JOBS.get(sid) or {"state": "idle", "results": [], "total": 0, "done": 0}
+
+
+@app.get("/api/model-test/media")
+def mt_media(sid: str = Query(...), file: str = Query(...)):
+    g = _mt_guard()
+    if g: return g
+    from modules import model_test
+    base = os.path.realpath(os.path.join(model_test.session_dir(sid), "files"))
+    p = os.path.realpath(os.path.join(base, file))
+    if not p.startswith(base + os.sep) or not os.path.isfile(p):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    return FileResponse(p)
+
+
+@app.get("/api/model-test/frame")
+def mt_frame(sid: str = Query(...), idx: int = Query(...), file: str = Query(...), w: int = Query(360)):
+    g = _mt_guard()
+    if g: return g
+    from modules import model_test
+    base = os.path.realpath(os.path.join(model_test.session_dir(sid), "frames", str(int(idx))))
+    p = os.path.realpath(os.path.join(base, os.path.basename(file)))
+    if not p.startswith(base + os.sep) or not os.path.isfile(p):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    im = Image.open(p).convert("RGB")
+    im.thumbnail((max(80, min(w, 1600)), 10000))
+    buf = io.BytesIO(); im.save(buf, "JPEG", quality=82)
+    return Response(buf.getvalue(), media_type="image/jpeg")
+
+
+@app.delete("/api/model-test/session")
+def mt_clear(sid: str = Query(...)):
+    g = _mt_guard()
+    if g: return g
+    from modules import model_test
+    _MT_JOBS.pop(sid, None)
+    shutil.rmtree(model_test.session_dir(sid), ignore_errors=True)
+    return {"ok": True}
+
+
+# ---- folder / file history + "what is already tagged?" ------------------------------
+def _state_read():
+    import json
+    try:
+        with open(STATE._state_file, encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+def _state_write(**kv):
+    import json
+    st = _state_read()
+    st.update(kv)
+    try:
+        with open(STATE._state_file, "w", encoding="utf-8") as f:
+            json.dump(st, f)
+    except Exception as e:
+        print("[SERVER] could not save app state:", e)
+
+
+def _history_id(folder, files):
+    if not files:
+        return folder
+    import hashlib
+    return "files:" + hashlib.md5("\n".join(sorted(files)).encode()).hexdigest()[:12]
+
+
+def _remember(folder, files, recursive, mode, total):
+    """Add/refresh this run in the history (most recent first, max 30)."""
+    hid = _history_id(folder, files)
+    hist = [h for h in _state_read().get("folder_history", []) if h.get("id") != hid]
+    prev = next((h for h in _state_read().get("folder_history", []) if h.get("id") == hid), {})
+    hist.insert(0, {"id": hid, "kind": "files" if files else "folder", "path": folder,
+                    "files": files or [], "recursive": recursive, "mode": mode, "total": total,
+                    "runs": int(prev.get("runs", 0)) + 1,
+                    "last_run": time.strftime("%Y-%m-%d %H:%M:%S")})
+    _state_write(folder_history=hist[:30])
+
+
+def _supported_files(folder, recursive):
+    from local_pipeline import ALL_SUPPORTED
+    out = []
+    if recursive:
+        for root, _, names in os.walk(folder):
+            out += [os.path.join(root, n) for n in names
+                    if os.path.splitext(n)[1].lower() in ALL_SUPPORTED and not n.startswith(".")]
+    else:
+        out = [os.path.join(folder, n) for n in os.listdir(folder)
+               if os.path.isfile(os.path.join(folder, n)) and os.path.splitext(n)[1].lower() in ALL_SUPPORTED
+               and not n.startswith(".")]
+    return sorted(os.path.abspath(p) for p in out)
+
+
+def _classify(files):
+    """Split files into new / updated / incomplete / tagged using the library database."""
+    import calendar
+    rows = STATE.db.get_existing_many(files)
+    res = {"new": [], "updated": [], "incomplete": [], "tagged": []}
+    for p in files:
+        r = rows.get(p)
+        if not r:
+            res["new"].append(p); continue
+        if r.get("status") != "completed":
+            res["incomplete"].append(p); continue
+        try:   # file changed on disk after it was last tagged?
+            t = calendar.timegm(time.strptime((r.get("updated_at") or "")[:19], "%Y-%m-%d %H:%M:%S"))
+            if os.path.getmtime(p) > t + 5:
+                res["updated"].append(p); continue
+        except Exception:
+            pass
+        res["tagged"].append(p)
+    return res
+
+
+def _resolve_sources(payload):
+    """-> (folder, explicit_files_or_None, recursive, error)"""
+    recursive = bool(payload.get("recursive", True))
+    picked = [os.path.abspath(f) for f in (payload.get("files") or []) if f]
+    if picked:
+        bad = [f for f in picked if not os.path.isfile(f)]
+        if bad:
+            return None, None, recursive, f"File not found: {bad[0]}"
+        return os.path.commonpath([os.path.dirname(f) for f in picked]), picked, recursive, ""
+    folder = (payload.get("folder") or "").strip()
+    if not folder or not os.path.isdir(folder):
+        return None, None, recursive, f"Folder not found: {folder}"
+    return folder, None, recursive, ""
+
+
+@app.post("/api/scan")
+def scan_source(payload: dict = Body(...)):
+    """Dry run: how much of this folder / these files is already tagged, new, or changed?"""
+    folder, picked, recursive, err = _resolve_sources(payload)
+    if err:
+        return JSONResponse({"ok": False, "error": err}, status_code=400)
+    files = [f for f in picked if os.path.splitext(f)[1].lower() in __import__("local_pipeline").ALL_SUPPORTED] \
+        if picked else _supported_files(folder, recursive)
+    c = _classify(files)
+    hid = _history_id(folder, picked)
+    seen = next((h for h in _state_read().get("folder_history", []) if h.get("id") == hid), None)
+    return {"ok": True, "folder": folder, "total": len(files),
+            "new": len(c["new"]), "updated": len(c["updated"]),
+            "incomplete": len(c["incomplete"]), "tagged": len(c["tagged"]),
+            "previously_run": bool(seen) or len(c["tagged"]) + len(c["updated"]) + len(c["incomplete"]) > 0,
+            "last_run": (seen or {}).get("last_run", ""),
+            "sample_new": [os.path.basename(p) for p in (c["new"] + c["updated"])[:5]]}
+
+
+@app.get("/api/folder-history")
+def folder_history():
+    out = []
+    for h in _state_read().get("folder_history", []):
+        h = dict(h)
+        h["exists"] = os.path.isdir(h["path"]) if h.get("kind") == "folder" else all(os.path.isfile(f) for f in h.get("files", []))
+        out.append(h)
+    return {"history": out}
+
+
+@app.delete("/api/folder-history")
+def folder_history_delete(id: str = Query("")):
+    hist = [h for h in _state_read().get("folder_history", []) if h.get("id") != id]
+    _state_write(folder_history=hist)
+    return {"ok": True}
+
+
+# -------------------------------------------------------------------------
+# start tagging (runs in the background)
+# -------------------------------------------------------------------------
 @app.post("/api/start")
 def start(payload: dict = Body(...)):
-    folder = (payload.get("folder") or "").strip()
-    recursive = bool(payload.get("recursive", True))
-    force = bool(payload.get("force", False))
+    # mode: "all"  = tag everything again,  "new" = only new / changed / unfinished files,
+    #       omitted = old behaviour (the `force` flag).
+    mode = (payload.get("mode") or "").strip()
+    force = bool(payload.get("force", False)) or mode == "all"
     disable_ai_tags = bool(payload.get("disable_ai_tags", False))
-
-    if not folder or not os.path.isdir(folder):
-        return JSONResponse({"ok": False, "error": f"Folder not found: {folder}"}, status_code=400)
+    folder, picked, recursive, err = _resolve_sources(payload)
+    if err:
+        return JSONResponse({"ok": False, "error": err}, status_code=400)
 
     if STATE.pipeline and STATE.pipeline.get_progress().get("running"):
         return JSONResponse({"ok": False, "error": "Tagging already running."}, status_code=409)
+    from modules import model_test as _mt
+    if _mt.busy():
+        return JSONResponse({"ok": False, "error": "A model test is running. Try again in a moment."}, status_code=409)
 
     if not STATE.api_keys() and not disable_ai_tags:
         return JSONResponse(
@@ -303,7 +623,19 @@ def start(payload: dict = Body(...)):
             status_code=400,
         )
 
+    run_files = picked
+    all_files = picked or _supported_files(folder, recursive)
+    if mode == "new":
+        c = _classify(all_files)
+        run_files = c["new"] + c["updated"] + c["incomplete"]
+        force = True            # these were chosen on purpose, so don't skip them again
+        if not run_files:
+            return {"ok": True, "folder": folder, "nothing_to_do": True, "total": len(all_files)}
+    elif mode == "all":
+        run_files = all_files if picked else None
+
     STATE.set_last_folder(folder)
+    _remember(folder, picked, recursive, mode or ("all" if force else "auto"), len(all_files))
 
     tournament = (payload.get("tournament") or "").strip()
     team = (payload.get("team") or "").strip()
@@ -313,13 +645,14 @@ def start(payload: dict = Body(...)):
     def job():
         try:
             pipe = STATE.ensure_pipeline(ignore_api_key=disable_ai_tags)
-            pipe.tag_folder(folder, recursive=recursive, force=force, disable_ai_tags=disable_ai_tags, tournament_context=tournament, team_context=team)
+            pipe.tag_folder(folder, recursive=recursive, force=force, disable_ai_tags=disable_ai_tags,
+                            tournament_context=tournament, team_context=team, files=run_files)
         except Exception as e:
             print(f"[SERVER] Tagging job failed: {e}")
             STATE.job_error = str(e) or e.__class__.__name__   # surfaced by /api/progress
 
     threading.Thread(target=job, daemon=True).start()
-    return {"ok": True, "folder": folder}
+    return {"ok": True, "folder": folder, "queued": len(run_files) if run_files is not None else len(all_files)}
 
 
 # ---------------------------------------------------------------------------
@@ -330,7 +663,7 @@ _MEDIA_VID = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm", ".mts"}
 
 
 @app.get("/api/fs/list")
-def api_fs_list(path: str = Query("")):
+def api_fs_list(path: str = Query(""), files: int = Query(0)):
     home = os.path.expanduser("~")
     shortcuts = [{"name": n, "path": p} for n, p in (
         ("Home", home),
@@ -350,7 +683,7 @@ def api_fs_list(path: str = Query("")):
     path = os.path.abspath(os.path.expanduser(path))
     if not os.path.isdir(path):
         return JSONResponse({"error": f"Folder not found: {path}", "shortcuts": shortcuts}, status_code=400)
-    dirs, photos, videos = [], 0, 0
+    dirs, photos, videos, media = [], 0, 0, []
     try:
         with os.scandir(path) as it:
             for e in it:
@@ -363,8 +696,10 @@ def api_fs_list(path: str = Query("")):
                         ext = os.path.splitext(e.name)[1].lower()
                         if ext in _MEDIA_IMG:
                             photos += 1
+                            media.append({"name": e.name, "path": e.path, "kind": "photo"})
                         elif ext in _MEDIA_VID:
                             videos += 1
+                            media.append({"name": e.name, "path": e.path, "kind": "video"})
                 except OSError:
                     pass
     except PermissionError:
@@ -372,7 +707,8 @@ def api_fs_list(path: str = Query("")):
     dirs.sort(key=lambda d: d["name"].lower())
     parent = os.path.dirname(path)
     return {"path": path, "parent": parent if parent != path else None, "dirs": dirs,
-            "photos": photos, "videos": videos, "shortcuts": shortcuts}
+            "photos": photos, "videos": videos, "shortcuts": shortcuts,
+            "files": sorted(media, key=lambda m: m["name"].lower())[:2000] if files else []}
 
 
 @app.post("/api/pick-folder")
@@ -497,12 +833,12 @@ def _progress_core():
 @app.get("/api/search")
 def search(
     q: str = Query("", description="free text"),
-    player: str = "", event: str = "", mood: str = "", action: str = "",
+    player: str = "", event: str = "", action: str = "",
     jersey_color: str = "", crowd_present: str = "",
     limit: int = 200, offset: int = 0,
 ):
     filters = {
-        "player_names": player, "event_type": event, "mood": mood, "action": action,
+        "player_names": player, "event_type": event, "action": action,
         "jersey_color": jersey_color, "crowd_present": crowd_present,
     }
     rows = STATE.db.search(query=q, filters=filters, limit=limit, offset=offset)
@@ -525,14 +861,12 @@ def filters():
         # Library filters — only values present in tagged content (auto-refreshing).
         "players": STATE.db.distinct_values("player_names"),
         "events": STATE.db.distinct_values("event_type"),
-        "moods": STATE.db.distinct_values("mood"),
         "actions": STATE.db.distinct_values("action"),
         "jersey_types": STATE.db.distinct_values("apparel"),   # images.apparel (jersey TYPE)
         "locations": STATE.db.distinct_values("location"),
         # Edit-Tags master taxonomy — complete lists (no model needed).
         "master": {
             "events": TAX.EVENT_TYPES,
-            "moods": TAX.MOODS,
             "actions": TAX.ACTIONS,
             "locations": TAX.LOCATIONS,
             "jersey_types": TAX.APPAREL_TYPES,
@@ -756,7 +1090,7 @@ def metadata(id: int = Query(...)):
 # -------------------------------------------------------------------------
 # edit tags (Quality Control): update DB + re-embed into the file
 # -------------------------------------------------------------------------
-EDITABLE = ["player_names", "event_type", "mood", "action", "location",
+EDITABLE = ["player_names", "event_type", "action", "location",
             "jersey_color", "apparel", "crowd_present", "caption", "tournament"]
 
 
@@ -1204,6 +1538,77 @@ def api_activate_model(model_id: int):
             
     return JSONResponse({"error": "Failed to update DB"}, status_code=500)
 
+
+
+# -------------------------------------------------------------------------
+# Verify the Gemini API key (valid / invalid) without saving anything
+# -------------------------------------------------------------------------
+@app.post("/api/verify-key")
+def verify_key(payload: dict = Body(default={})):
+    """LLM key test: one tiny REAL call to Gemini, so it tells whether the key is valid AND
+    whether the account still has balance / quota. Uses the typed key, or the saved key if none
+    was typed. The key itself is never sent back."""
+    from modules import gemini_check
+    key = (payload.get("api_key") or "").strip()
+    if not key and STATE.api_keys():
+        key = STATE.api_keys()[0]
+    model = (payload.get("model") or FROZEN.GEMINI_MODEL).strip()
+    if not key:
+        return {"valid": False, "code": "invalid", "message": "No key to check. Paste your Gemini API key first."}
+    return gemini_check.test_key(key, model)
+
+
+# -------------------------------------------------------------------------
+# Add a new player-recognition model file, so it can be used for tagging
+# -------------------------------------------------------------------------
+def _check_recognition_model(path):
+    """Same checks the app makes before activating a model. Returns (players, samples)."""
+    import joblib
+    try:
+        d = joblib.load(path)
+    except Exception:
+        raise ValueError("This file is not a valid saved model.")
+    need = {"model", "label_encoder", "embeddings", "labels"}
+    if not isinstance(d, dict) or not need.issubset(d.keys()):
+        raise ValueError("Not a player-recognition model (it needs model, label_encoder, embeddings and labels).")
+    embs = d["embeddings"]
+    if len(getattr(embs, "shape", ())) != 2 or embs.shape[1] != 512:
+        raise ValueError("The face data must have shape (N, 512).")
+    if len(embs) != len(d["labels"]):
+        raise ValueError("The face data and labels do not match in length.")
+    try:
+        if len(embs):
+            d["model"].predict([embs[0]])
+    except Exception:
+        raise ValueError("The classifier failed a test prediction.")
+    return len(d["label_encoder"].classes_), len(embs)
+
+
+@app.post("/api/models/upload")
+async def api_upload_model(request: Request, name: str = Query(...)):
+    """Receive a .joblib model file, check it, and register it (NOT activated yet)."""
+    base = os.path.basename((name or "").replace("\\", "/"))
+    if not base.lower().endswith(".joblib") or base.startswith("."):
+        return JSONResponse({"error": "Choose a .joblib model file."}, status_code=400)
+    folder = paths.data_path("models_added")
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, base)
+    if os.path.exists(dest):                      # never overwrite an earlier upload
+        stem, ext = os.path.splitext(base)
+        dest = os.path.join(folder, f"{stem}_{int(time.time())}{ext}")
+    tmp = dest + ".part"
+    with open(tmp, "wb") as f:
+        async for chunk in request.stream():
+            f.write(chunk)
+    try:
+        players, samples = _check_recognition_model(tmp)
+    except ValueError as e:
+        os.remove(tmp)
+        return JSONResponse({"error": str(e)}, status_code=400)
+    os.replace(tmp, dest)
+    label = os.path.splitext(os.path.basename(dest))[0]
+    mid = STATE.db.add_model(label, players, samples, dest, "{}", "PREVIOUS")
+    return {"ok": True, "id": mid, "name": label, "players": players, "samples": samples}
 
 
 @app.post("/api/samples/extract")

@@ -95,7 +95,6 @@ async function loadFilters() {
   const f = await fetch("/api/filters").then((r) => r.json());
   fill("f_player", f.players, "All players");
   fill("f_event", f.events, "All events");
-  fill("f_mood", f.moods, "All moods");
   fill("f_action", f.actions, "All actions");
   fill("f_jersey_color", f.jersey_colors, "All jersey colours");
 }
@@ -113,7 +112,6 @@ async function doSearch() {
     q: $("searchInput").value.trim(),
     player: $("f_player").value,
     event: $("f_event").value,
-    mood: $("f_mood").value,
     action: $("f_action").value,
     jersey_color: $("f_jersey_color").value,
   });
@@ -129,7 +127,7 @@ function renderGrid(rows) {
     return;
   }
   grid.innerHTML = rows.map((r) => {
-    const chips = [r.player_names, r.action, r.event_type, r.mood]
+    const chips = [r.player_names, r.action, r.event_type]
       .filter((x) => x && x.toLowerCase() !== "unknown")
       .slice(0, 4)
       .map((x) => `<span class="chip">${escapeHtml(x)}</span>`).join("");
@@ -148,10 +146,10 @@ function renderGrid(rows) {
 }
 
 // ---------------------------------------------------------------- modal / edit
-const EDITABLE = ["player_names", "event_type", "mood", "action", "location",
+const EDITABLE = ["player_names", "event_type", "action", "location",
   "jersey_color", "apparel", "crowd_present", "caption", "tournament"];
 const LABELS = {
-  player_names: "Player(s)", event_type: "Event", mood: "Mood", action: "Action",
+  player_names: "Player(s)", event_type: "Event", action: "Action",
   location: "Location", jersey_color: "Jersey colour", apparel: "Apparel",
   crowd_present: "Crowd present", caption: "Caption", tournament: "Tournament",
 };
@@ -203,7 +201,7 @@ $("openFileBtn").addEventListener("click", () => window.open("/api/file?id=" + c
 // ---------------------------------------------------------------- wire up
 $("searchBtn").addEventListener("click", doSearch);
 $("searchInput").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
-["f_player", "f_event", "f_mood", "f_action", "f_jersey_color"].forEach((id) =>
+["f_player", "f_event", "f_action", "f_jersey_color"].forEach((id) =>
   $(id).addEventListener("change", doSearch)
 );
 

@@ -575,6 +575,22 @@ class VideoProcessor:
         
         return all_results, frames_with_players
     
+    def _gemini_alert(self, err):
+        """One plain-language warning per problem (bad key / balance finished / no network)."""
+        try:
+            from modules import gemini_check
+            code, msg = gemini_check.classify(str(err))
+            with self._usage_lock:
+                seen = getattr(self, "_alerted", None)
+                if seen is None:
+                    seen = self._alerted = set()
+                if code in seen:
+                    return
+                seen.add(code)
+            self.log(f"  WARNING GEMINI: {msg}")
+        except Exception:
+            pass
+
     def _add_usage(self, response, acc=None):
         """Add one Gemini response's token counts to a video's counter dict `acc`.
         'output' = everything billed as output (answer + thinking) = total - prompt."""
@@ -644,6 +660,7 @@ class VideoProcessor:
         
         except Exception as e:
             self.log(f"  ⚠️ LLM analysis error: {str(e)}")
+            self._gemini_alert(e)
             return {
                 'frame_info': frame_data['frame_info'],
                 'players': [d['name'] for d in frame_data.get('detections', [])],
@@ -857,6 +874,7 @@ class VideoProcessor:
         
         except Exception as e:
             self.log(f"  ⚠️ Summary generation error: {str(e)}")
+            self._gemini_alert(e)
             default_summary = 'Cricket Video' if not is_unknown_faces else 'Cricket Scene'
             return {
                 'caption': default_summary,
@@ -1132,6 +1150,7 @@ class VideoProcessor:
         Returns result dict ready for database insertion
         """
         usage_acc = {'input': 0, 'output': 0, 'total': 0, 'calls': 0}   # this video's Gemini tokens
+        self._alerted = set()                                           # warn once per video, not per frame
         self._tl.usage_acc = usage_acc
         local_file_path = video_info['file_path']
         file_name = video_info['file_name']
@@ -1239,7 +1258,7 @@ class VideoProcessor:
             # Tags for DB (action, mood, event) from frame analyses
             tags_for_db = self.extract_tags_for_db(llm_analyses)
             result['action'] = tags_for_db.get('action')
-            result['mood'] = tags_for_db.get('mood')
+            result['mood'] = None  # mood tags removed
             result['event'] = tags_for_db.get('event')
             
             # Transcribe audio; save with timestamps (e.g. "1min 2sec: paragraph\n2min 5sec: ...")

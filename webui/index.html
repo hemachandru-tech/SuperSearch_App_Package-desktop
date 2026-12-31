@@ -49,6 +49,7 @@ window.addEventListener('error', function(e) {
 <script type="text/babel" src="ss/screen-review.jsx"></script>
 <script type="text/babel" src="ss/screen-table.jsx"></script>
 <script type="text/babel" src="ss/screen-dashboard.jsx"></script>
+<script type="text/babel" src="ss/screen-model-test.jsx"></script>
 
 <script type="text/babel">
 const { useState, useEffect, useMemo } = React;
@@ -132,7 +133,6 @@ function App() {
       dateOriginal: dateOriginal,
       players: players,
       event: row.event_type || '',
-      mood: row.mood || '',
       action: row.action || '',
       location: row.location || '',
       jersey: row.jersey_color || '',
@@ -162,7 +162,6 @@ function App() {
       window.SS_DATA.LIB = {
         players:     filters.players || [],
         events:      filters.events || [],
-        moods:       filters.moods || [],
         actions:     filters.actions || [],
         jerseyTypes: filters.jersey_types || [],
         locations:   filters.locations || [],
@@ -170,7 +169,6 @@ function App() {
       // EDIT-TAGS master scene taxonomy (complete lists, no model needed).
       const _m = filters.master || {};
       window.SS_DATA.EVENTS = _m.events || window.SS_DATA.EVENTS;
-      window.SS_DATA.MOODS = _m.moods || window.SS_DATA.MOODS;
       window.SS_DATA.ACTIONS = _m.actions || window.SS_DATA.ACTIONS;
       window.SS_DATA.LOCATIONS = _m.locations || window.SS_DATA.LOCATIONS;
       window.SS_DATA.JERSEY_TYPES = _m.jersey_types || window.SS_DATA.JERSEY_TYPES;
@@ -329,6 +327,7 @@ function App() {
           {screen === 'table' && <TableScreen images={images} onOpen={openDetail} />}
           {screen === 'tag' && <TagScreen images={images} onIndexed={loadData} />}
           {screen === 'players' && <PlayersScreen />}
+          {screen === 'modeltest' && <ModelTestScreen />}
           {screen === 'review' && <ReviewScreen queue={reviewQueue} onResolve={resolveFace} onOpenDetail={openDetail} />}
           {/* {screen === 'collage' && (
             <div className="empty" style={{ margin: 'auto' }}>

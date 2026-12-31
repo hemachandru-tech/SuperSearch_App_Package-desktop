@@ -32,7 +32,6 @@ window.api = {
     if (filters) {
       if (filters.player) params.player = filters.player;
       if (filters.event) params.event = filters.event;
-      if (filters.mood) params.mood = filters.mood;
       if (filters.action) params.action = filters.action;
       if (filters.jersey) params.jersey_color = filters.jersey;
     }
@@ -50,6 +49,11 @@ window.api = {
   stopTagging:  ()             => j("POST", "/api/stop"),
   progress: ()                 => j("GET",  "/api/progress"),
   browse:   (start)            => window.openFolderPicker(start),    // in-app folder browser, resolves {folder} ("" if cancelled)
+
+  browseFiles: (start)         => window.openFolderPicker(start, { files: true }),   // resolves {files: [...]}
+  scan:     (src)              => j("POST", "/api/scan", src),               // {folder|files, recursive} -> counts
+  folderHistory: ()            => j("GET",  "/api/folder-history"),
+  forgetHistory: (id)          => j("DELETE", `/api/folder-history?id=${encodeURIComponent(id)}`),
 
   // --- new endpoints ---
   save:     (id, fields)       => j("POST", `/api/edit/${encodeURIComponent(id)}`, fields),

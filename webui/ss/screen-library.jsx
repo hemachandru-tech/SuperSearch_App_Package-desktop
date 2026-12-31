@@ -9,7 +9,6 @@ function FilterDropdowns({ filters, setFilter, D }) {
     <>
       <MultiSel values={filters.players} onChange={v => setFilter('players', v)} options={L.players} allLabel="All players" />
       <Sel value={filters.event} onChange={v => setFilter('event', v)} options={L.events} allLabel="All events" />
-      <Sel value={filters.mood} onChange={v => setFilter('mood', v)} options={L.moods} allLabel="All moods" />
       <Sel value={filters.action} onChange={v => setFilter('action', v)} options={L.actions} allLabel="All actions" />
       <Sel value={filters.jerseyType} onChange={v => setFilter('jerseyType', v)} options={L.jerseyTypes} allLabel="All jersey types" />
       <Sel value={filters.location} onChange={v => setFilter('location', v)} options={L.locations} allLabel="All locations" />
@@ -17,7 +16,7 @@ function FilterDropdowns({ filters, setFilter, D }) {
   );
 }
 
-const EMPTY_FILTERS = { players: [], event: '', mood: '', action: '', jerseyType: '', location: '' };
+const EMPTY_FILTERS = { players: [], event: '', action: '', jerseyType: '', location: '' };
 
 function LibraryScreen({ images, onOpen, onStar, onRefresh, favoritesOnly }) {
   const D = window.SS_DATA;
@@ -45,11 +44,10 @@ function LibraryScreen({ images, onOpen, onStar, onRefresh, favoritesOnly }) {
   const results = useMemo(() => {
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     let r = images.filter(rec => {
-      const hay = [rec.file, ...rec.players, rec.event, rec.mood, rec.action, rec.location, rec.jersey, rec.apparel, rec.caption, rec.tournament].join(' ').toLowerCase();
+      const hay = [rec.file, ...rec.players, rec.event, rec.action, rec.location, rec.jersey, rec.apparel, rec.caption, rec.tournament].join(' ').toLowerCase();
       if (terms.length && !terms.every(t => hay.includes(t))) return false;
       if (filters.players.length && !filters.players.some(p => rec.players.includes(p))) return false;
       if (filters.event && rec.event !== filters.event) return false;
-      if (filters.mood && rec.mood !== filters.mood) return false;
       if (filters.action && rec.action !== filters.action) return false;
       if (filters.jerseyType && rec.apparel !== filters.jerseyType) return false;
       if (filters.location && rec.location !== filters.location) return false;
@@ -203,7 +201,7 @@ function LibraryScreen({ images, onOpen, onStar, onRefresh, favoritesOnly }) {
                 {rec.folder && <div className="card-folder" title={rec.folder}>{rec.folder}</div>}
                 {rec.dateOriginal && <div className="card-date">{rec.dateOriginal}</div>}
                 <div className="card-tags">
-                  {[rec.action, rec.event, rec.mood].filter(Boolean).slice(0, 3).map((t, i) => (
+                  {[rec.action, rec.event].filter(Boolean).slice(0, 3).map((t, i) => (
                     <Chip key={i} kind="tag">{t}</Chip>
                   ))}
                 </div>

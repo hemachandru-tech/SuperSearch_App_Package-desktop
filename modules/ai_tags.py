@@ -57,8 +57,7 @@ def _prepare_image_for_gemini(pil_img: Image.Image, max_side: int = 1024, qualit
 
 class CricketImageAnalysis(BaseModel):
     event_type: str = Field(description="One of: match, practice, training, press conference, promotional event, fan engagement, community engagement, award ceremony, team meeting, team travel, post-match interview, Others")
-    mood: str = Field(description="One of: focused, relaxed, determined, confident, energetic, happy, surprised, calm, proud, tense, disappointed, intense, anxious, relieved, joyful, Neutral")
-    action: str = Field(description="One of: batting, bowling, fielding, catching, throwing, wicket-keeping, celebrating, running, jogging, stretching, discussing, strategizing, practicing, cheering, walking, talking, sitting, posing, jumping, interviewing, signing autographs, standing, observing, ordering food, delivering an order, resting")
+    action: str = Field(description="The ONE action the main player is doing at this exact moment. One of: batting, bowling, fielding, catching, throwing, wicket-keeping, celebrating, running, jogging, stretching, discussing, strategizing, practicing, cheering, walking, talking, sitting, posing, jumping, interviewing, signing autographs, standing, observing, ordering food, delivering an order, resting")
     location: str = Field(description="One of: stadium, field, pitch, crease, practice nets, hotel, airport, dressing room, gym, grandstand, pavilion, restaurant, photo studio")
     jersey_color: str = Field(description="Comma-separated colors that clearly appear, e.g. Yellow, Blue, or 'Not visible'")
     apparels_seen: str = Field(description="Comma-separated list of visible apparel items")
@@ -66,14 +65,14 @@ class CricketImageAnalysis(BaseModel):
     crowd_present: str = Field(description="Yes or No")
     logos_branding: str = Field(description="Comma-separated commercial sponsor/brand names only (e.g. Gulf, TVS) or 'None'. Do NOT include league/tournament/competition names like SA20 or IPL.")
     players: str = Field(description="Comma-separated list of recognized cricket player names (full names if possible, e.g. 'MS Dhoni, Ruturaj Gaikwad'), or 'None'")
-    caption: str = Field(description="A vivid 2-3 sentence description (about 40-70 words) covering the main action, the setting/location, the kit/jersey colour, and the mood. Professional sports-commentary style. NO player names, nicknames, jersey numbers, league/tournament/season names or years.")
+    caption: str = Field(description="A summary in simple, plain English: 1-2 short sentences (about 20-40 words) saying who is doing what, where, and the kit colour. Use easy everyday words. NO player names, nicknames, jersey numbers, league/tournament/season names or years. Do not mention mood or feelings.")
 
 @dataclass
 class AnalysisResult:
     image_file: str
     event_type: str = "Others"
     file_path: str = ""
-    mood: str = "Neutral"
+    mood: str = ""  # no longer generated (kept so old DB/UI columns still work)
     action: str = "Standing"
     location: str = "Stadium"
     jersey_color: str = "Not visible"
@@ -297,14 +296,12 @@ Our face-recognition system has already identified the player(s) in this image: 
 **GUIDELINES FOR OTHER ATTRIBUTES:**
 - **Event Type**: Choose `match` ONLY for actual match play. Choose `practice` or `training` for net sessions and practice fields. Choose `promotional event` for studio shoots, commercial shoots, or official pose sessions.
 - **Crowd Present**: Select `Yes` if spectators are visible in the background stadium seats. Select `No` for practice nets, empty stadiums, dressing rooms, hotels, or studio photoshoots.
-- **Mood**: Choose the option that best reflects the emotional tone (e.g., `focused` during active play/nets; `relaxed` in dressing rooms/dugouts; `joyful` during celebrations; `Neutral` for normal/idle).
+- **Action (be exact)**: Pick the action by looking at the body and the equipment, not the setting. `batting` = holding a bat in a hitting stance or playing a shot; `bowling` = ball in hand in a run-up or delivery; `fielding` = chasing, diving or stopping the ball; `catching` = ball arriving in hands; `wicket-keeping` = gloves and pads behind the stumps; `throwing` = arm in a throwing motion; `running` = running between wickets or sprinting; `celebrating` = raised arms, hugging, high-fives; `posing` = looking at the camera; `standing` / `sitting` / `walking` ONLY when no cricket activity is happening. If two actions fit, choose the one the main player is doing right now.
 - **Location**: Be specific: `stadium` (general stadium context), `pitch` or `crease` (on the playing wicket), `practice nets` (nets visible in background), `dressing room`, `hotel`, etc.
 
 **VOCABULARY LISTS**
 EVENT TYPES (select ONE most fitting for the overall context of the image):
 {', '.join(self.cricket_vocabulary['event_types'])}
-MOODS (choose ONE that best matches the overall context of the image):
-{', '.join(self.cricket_vocabulary['mood'])}
 ACTIONS (choose ONE primary action):
 {', '.join(self.cricket_vocabulary['actions'])}
 LOCATIONS (choose ONE):
@@ -318,25 +315,21 @@ Match Jersey, Practice Jersey, Off Field kit, Casual Attire, Unknown
 CROWD PRESENT: Yes or No
 
 **DESCRIPTION GUIDELINES (MANDATORY - DO NOT SKIP):**
-- Write a vivid, informative description of 2-3 sentences (about 40-70 words) - NOT one line.
-- Cover: the main action, the setting/location, the KIT/JERSEY COLOUR, the mood, and any
-  notable context (crowd, floodlights, nets, studio, dressing room, etc.).
-- Style: Professional sports commentary (energetic but factual).
+- Write a SUMMARY in simple, plain English: 1-2 short sentences (about 20-40 words).
+- Cover: who is doing what (the main action), where, and the KIT/JERSEY COLOUR.
+- Use easy everyday words. No difficult or flowery words. Say only what you can see.
+- Do NOT describe mood, feelings or expressions (no "tense", "relaxed", "focused").
 - CRITICAL: Do NOT include ANY player names, nicknames, or jersey numbers.
   Refer to people generically: "the batsman", "a bowler", "two players", "the team".
   (The correct names are added automatically from our own face recognition.)
 - CRITICAL: Do NOT name or guess any league, tournament, competition, season, or year
   (e.g. do NOT write "SA20", "IPL", "2026"). The tournament is recorded separately.
 - NO hashtags, emojis, or promotional language.
-- Example: "A batsman in a bright yellow match jersey executes a powerful pull shot on the
-  pitch. Teammates watch from the boundary as the floodlit stadium crowd looks on, capturing
-  a tense, high-energy passage of match play."
-- Example: "Two players in navy-blue practice kit run drills in the nets during a relaxed
-  training session. The empty practice ground and focused expressions convey a calm, workmanlike mood."
+- Example: "A batsman in a yellow match jersey plays a pull shot on the pitch. The crowd watches from the stands."
+- Example: "Two players in navy-blue practice kit run drills in the nets."
 
 **OUTPUT FORMAT (follow exactly, include ALL fields):**
 Event Type: [value] (Confidence: XX%)
-Mood: [value] (Confidence: XX%)
 Action: [value] (Confidence: XX%)
 Location: [value] (Confidence: XX%)
 Jersey Color: [comma-separated values]
@@ -345,7 +338,7 @@ Apparel: [value]
 Crowd Present: [Yes/No] (Confidence: XX%)
 Logos/Branding: [List brand/team/sponsor names or "None"]
 Players: [Leave as "None" — player identification is handled by our own face-recognition system]
-Caption: [Write a complete descriptive sentence here, with NO player names - MANDATORY]
+Caption: [Write the simple-English summary here, with NO player names - MANDATORY]
 """
 
     def rate_limit(self, api_key: str):
@@ -381,7 +374,7 @@ Caption: [Write a complete descriptive sentence here, with NO player names - MAN
 
     def parse_analysis_text(self, analysis_text: str) -> Dict[str, any]:
         parsed = {
-            'event_type': 'Others','mood': 'Neutral','action': 'Standing','location': 'Stadium',
+            'event_type': 'Others','mood': '','action': 'Standing','location': 'Stadium',
             'jersey_color': 'Not visible','apparels_seen': 'Jersey','apparel': 'Unknown','caption': 'Cricket scene',
             'crowd_present': 'No','logos_branding': 'None','players': 'None',
             'event_type_confidence': 0.0,'mood_confidence': 0.0,'action_confidence': 0.0,'location_confidence': 0.0
@@ -444,8 +437,8 @@ Caption: [Write a complete descriptive sentence here, with NO player names - MAN
                 
                 # Only truncate if significantly over limit (25 words)
                 words = cap.split()
-                if len(words) > 25:
-                    cap = " ".join(words[:25])
+                if len(words) > 45:
+                    cap = " ".join(words[:45])
                     # Clean trailing punctuation
                     cap = re.sub(r'[,;:\s]+$', '', cap)
                 
@@ -525,7 +518,6 @@ Caption: [Write a complete descriptive sentence here, with NO player names - MAN
                 parsed_data = json.loads(response_text)
                 # Set confidence score defaults
                 parsed_data['event_type_confidence'] = 0.95
-                parsed_data['mood_confidence'] = 0.95
                 parsed_data['action_confidence'] = 0.95
                 parsed_data['location_confidence'] = 0.95
             except Exception as json_err:
@@ -541,7 +533,6 @@ Caption: [Write a complete descriptive sentence here, with NO player names - MAN
 
             logging.info(
                 f"Successfully analyzed {result.image_file} - "
-                f"Mood: {result.mood} ({result.mood_confidence:.0%}), "
                 f"Action: {result.action} ({result.action_confidence:.0%}), "
                 f"Caption: {result.caption}"
             )

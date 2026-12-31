@@ -304,6 +304,21 @@ class LocalTaggingPipeline:
             self.progress["log"].append(msg)
             self.progress["log"] = self.progress["log"][-300:]  # keep last 300 lines
 
+    def _gemini_alert(self, text):
+        """Log ONE plain-language warning per problem per run (bad key, balance finished, no network...)."""
+        try:
+            from modules import gemini_check
+            code, msg = gemini_check.classify(text)
+            alerts = getattr(self, "_ai_alerts", None)
+            if alerts is None:
+                alerts = self._ai_alerts = set()
+            if code in alerts:
+                return
+            alerts.add(code)
+            self._log(f"WARNING GEMINI: {msg}")
+        except Exception:
+            pass
+
     def get_progress(self):
         with self._lock:
             return dict(self.progress)
@@ -335,7 +350,7 @@ class LocalTaggingPipeline:
         return sorted(files)
 
     # ------------------------------------------------------------------
-    def tag_folder(self, folder, recursive=True, force=False, disable_ai_tags=False, tournament_context="", team_context=""):
+    def tag_folder(self, folder, recursive=True, force=False, disable_ai_tags=False, tournament_context="", team_context="", files=None):
         """Tag every image in a folder. Blocking; run it in a background thread."""
         import metadata_writer
 
@@ -350,6 +365,21 @@ class LocalTaggingPipeline:
             self._log(f"Processing on: {hardware.label()}  ({hardware.info()['detail']})")
         except Exception:
             pass
+        self._ai_alerts = set()
+        if not disable_ai_tags:                       # LLM key test: one tiny real call to Gemini
+            try:
+                from modules import gemini_check
+                keys = list(getattr(self.cricket, "api_keys", None) or [])
+                if keys:
+                    r = gemini_check.test_key(keys[0], self.cricket.model)
+                    word = "OK" if r["valid"] is True else ("COULD NOT CHECK" if r["valid"] is None else "FAILED")
+                    self._log(f"Gemini key test {word}: {r['message']}")
+                    if r["valid"] is not True:
+                        self._ai_alerts.add(r["code"])
+                        self._log("WARNING: until this is fixed, AI tags (event, action, caption, summary) are left EMPTY. "
+                                  "Players are still recognised. Fix the key / balance, then tag again.")
+            except Exception:
+                pass
 
         if not os.path.isdir(folder):
             self._log(f"ERROR: folder not found: {folder}")
@@ -359,7 +389,10 @@ class LocalTaggingPipeline:
             return
 
         self._log(f"Scanning folder: {folder}")
-        files = self.scan_folder(folder, recursive)
+        if files is not None:       # an explicit list (uploaded files, or "new/updated only")
+            files = sorted(os.path.abspath(f) for f in files if os.path.isfile(f))
+        else:
+            files = self.scan_folder(folder, recursive)
         self._log(f"Found {len(files)} supported image file(s).")
         self._log(f"Metadata backend: {metadata_writer.backend_name()}")
         with self._lock:
@@ -544,20 +577,30 @@ class LocalTaggingPipeline:
             else:
                 record["player_names"] = ", ".join(res.get("player_names") or []) or "Unknown"
                 record["no_of_faces"] = res.get("no_of_faces") or 0
-                record["event_type"] = res.get("event") or "Others"
-                record["mood"] = res.get("mood") or "Neutral"
-                record["action"] = res.get("action") or "Standing"
-                record["embedded_tags"] = res.get("keywords") or ""
-                
+                # If Gemini never answered (bad key, no network, quota...), do NOT invent values:
+                # the AI fields (event, action, keywords, caption, summary) stay empty. Only the
+                # player names from our own face recognition (and the transcript) are kept.
+                ai_failed = not (res.get("usage") or {}).get("calls")
+                if ai_failed:
+                    self._log(f"  AI tags unavailable for {record['file_name']} (Gemini could not be used): "
+                              f"AI fields left empty. Fix the key / connection and tag again.")
+                    record["error_message"] = "AI tags unavailable: Gemini could not be used for this file."
+                record["event_type"] = "" if ai_failed else (res.get("event") or "Others")
+                record["action"] = "" if ai_failed else (res.get("action") or "Standing")
+                record["embedded_tags"] = "" if ai_failed else (res.get("keywords") or "")
+
                 # collate summary + transcription inside caption
-                base_caption = generate_editorial_caption(
-                    players=record["player_names"],
-                    team=team_context,
-                    tournament=tournament_context or self.tournament_name,
-                    event=record["event_type"],
-                    action=record["action"],
-                    date_str=res.get("datetime", "")
-                )
+                if ai_failed:
+                    base_caption = ""
+                else:
+                    base_caption = generate_editorial_caption(
+                        players=record["player_names"],
+                        team=team_context,
+                        tournament=tournament_context or self.tournament_name,
+                        event=record["event_type"],
+                        action=record["action"],
+                        date_str=res.get("datetime", "")
+                    )
                 summary_text = (res.get("video_summary") or "").strip()
                 # Never write a failure message into the file Description (e.g. an invalid
                 # Gemini key or a parse error) — leave the Summary out until it succeeds.
@@ -571,6 +614,9 @@ class LocalTaggingPipeline:
                 full_caption = base_caption
                 if summary_text:
                     full_caption += "\n\nSummary:\n" + summary_text
+                if ai_failed:
+                    summary_text = ""
+                    full_caption = ""        # no AI text at all (the Description keeps only what we know)
                 record["caption"] = full_caption
                 segs = [s for s in (res.get("transcript_segments") or []) if s.get("text")]
                 if not segs and transcribe_text:
@@ -760,32 +806,36 @@ class LocalTaggingPipeline:
             else:
                 try:
                     ai = self.cricket.analyze_single_image(preview_temp_path if is_raw else path, force_recache=force, player_names=record["player_names"])
-                    record["event_type"] = ai.event_type
-                    record["mood"] = ai.mood
-                    record["action"] = ai.action
-                    record["location"] = ai.location
-                    record["jersey_color"] = ai.jersey_color
-                    record["apparels_seen"] = ai.apparels_seen
-                    record["crowd_present"] = ai.crowd_present
-                    record["caption"] = ai.caption
-                    record["logos_branding"] = ai.logos_branding
-                    record["input_tokens"] = ai.input_tokens
-                    record["output_tokens"] = ai.output_tokens
-                    record["total_tokens"] = ai.total_tokens
-                    try:
-                        from modules import pricing
-                        _c = pricing.cost(self.cricket.model, ai.input_tokens, ai.output_tokens)
-                        record["cost_inr"] = _c["inr"] if _c else None
-                    except Exception:
-                        pass
-                    record["api_key_used"] = (ai.api_key_used or "")[-6:]
                     if ai.status == "error":
-                        record["status"] = "error"
-                        record["error_message"] = ai.error_message
+                        # Gemini did not answer (bad key, no network, quota...). Do NOT use the
+                        # placeholder values (Others / Standing / Stadium...): leave every AI field
+                        # empty. Player names from our own face recognition are kept.
+                        record["error_message"] = ("AI tags unavailable: " + (ai.error_message or "Gemini could not be used"))[:300]
+                        self._log(f"  AI tags unavailable for {record['file_name']}: AI fields left empty")
+                        self._gemini_alert(ai.error_message)
+                    else:
+                        record["event_type"] = ai.event_type
+                        record["action"] = ai.action
+                        record["location"] = ai.location
+                        record["jersey_color"] = ai.jersey_color
+                        record["apparels_seen"] = ai.apparels_seen
+                        record["crowd_present"] = ai.crowd_present
+                        record["caption"] = ai.caption
+                        record["logos_branding"] = ai.logos_branding
+                        record["input_tokens"] = ai.input_tokens
+                        record["output_tokens"] = ai.output_tokens
+                        record["total_tokens"] = ai.total_tokens
+                        try:
+                            from modules import pricing
+                            _c = pricing.cost(self.cricket.model, ai.input_tokens, ai.output_tokens)
+                            record["cost_inr"] = _c["inr"] if _c else None
+                        except Exception:
+                            pass
+                        record["api_key_used"] = (ai.api_key_used or "")[-6:]
                 except Exception as e:
-                    record["status"] = "error"
-                    record["error_message"] = f"Gemini failed: {e}"
-                    self._log(f"  Gemini failed for {record['file_name']}: {str(e)[:80]}")
+                    record["error_message"] = f"AI tags unavailable: Gemini failed: {e}"[:300]
+                    self._log(f"  AI tags unavailable for {record['file_name']}: AI fields left empty")
+                    self._gemini_alert(str(e))
 
             # ---- PLAYER NAMES: our face recognition is the SINGLE source of truth ----
             # We deliberately do NOT let Gemini add or drop player names (the user does not

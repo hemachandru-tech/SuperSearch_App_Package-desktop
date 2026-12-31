@@ -247,7 +247,7 @@ function AppearanceMenu({ theme, accent, accents, onTheme, onAccent }) {
 
 /* ---- Title bar ---- */
 function TitleBar({ screen }) {
-  const names = { library: 'Library', dashboard: 'Dashboard', table: 'View Table', tag: 'Tag Photos', players: 'Player Management', review: 'Review Tags', settings: 'Settings', collage: 'Collage Studio', favorites: 'Favourites' };
+  const names = { library: 'Library', dashboard: 'Dashboard', table: 'View Table', tag: 'Tag Photos', players: 'Player Management', review: 'Review Tags', settings: 'Settings', collage: 'Collage Studio', favorites: 'Favourites', modeltest: 'Model Testing' };
   // Brand logo: uses webui/logo.png if present; otherwise falls back to the
   // built-in mark + wordmark so the header never breaks if the file is missing.
   const [logoOk, setLogoOk] = React.useState(true);
@@ -289,6 +289,8 @@ function Sidebar({ screen, setScreen, counts }) {
     { id: 'tag', icon: 'tag', label: 'Tag Photos' },
     { id: 'review', icon: 'faces', label: 'Review Tags', count: counts.review },
   ];
+  // Model Testing is only for the user "Siddharth".
+  if (/siddharth/i.test(window.SS_USER || '')) items.push({ id: 'modeltest', icon: 'cpu', label: 'Model Testing' });
   const pct = counts.total ? Math.round((counts.tagged / counts.total) * 100) : 0;
   const user = window.SS_USER || '';
   const shownName = user ? user.charAt(0).toUpperCase() + user.slice(1) : '';
