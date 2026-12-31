@@ -289,8 +289,8 @@ function Sidebar({ screen, setScreen, counts }) {
     { id: 'tag', icon: 'tag', label: 'Tag Photos' },
     { id: 'review', icon: 'faces', label: 'Review Tags', count: counts.review },
   ];
-  // Model Testing is only for the user "Siddharth".
-  if (/siddharth/i.test(window.SS_USER || '')) items.push({ id: 'modeltest', icon: 'cpu', label: 'Model Testing' });
+  // Model Testing is only for the users "Chandru" and "Siddharth".
+  if (/siddharth|chandru/i.test(window.SS_USER || '')) items.push({ id: 'modeltest', icon: 'cpu', label: 'Model Testing' });
   const pct = counts.total ? Math.round((counts.tagged / counts.total) * 100) : 0;
   const user = window.SS_USER || '';
   const shownName = user ? user.charAt(0).toUpperCase() + user.slice(1) : '';

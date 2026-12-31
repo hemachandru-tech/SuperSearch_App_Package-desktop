@@ -223,7 +223,7 @@ function ModelTestScreen() {
   }
 
   if (access === null) return <div className="screen-pad">Checking access…</div>;
-  if (!access) return <div className="screen-pad"><h1>Model Testing</h1><p style={{ color: 'var(--text-2)' }}>This page is only available to Siddharth.</p></div>;
+  if (!access) return <div className="screen-pad"><h1>Model Testing</h1><p style={{ color: 'var(--text-2)' }}>This page is only available to Chandru and Siddharth.</p></div>;
 
   const busy = phase === 'uploading' || phase === 'running';
   return (

@@ -287,7 +287,7 @@ def save_settings(payload: dict = Body(...)):
 # -------------------------------------------------------------------------
 
 # -------------------------------------------------------------------------
-# Model Testing (restricted to the user "Siddharth")
+# Model Testing (restricted to the users "Chandru" and "Siddharth")
 # Runs the EXISTING player-name identification on ONE chosen model. See modules/model_test.py.
 # -------------------------------------------------------------------------
 _MT_JOBS = {}
@@ -303,12 +303,13 @@ def _session_user():
 
 
 def _mt_allowed():
-    return "siddharth" in _session_user().lower()
+    user = _session_user().lower()
+    return "siddharth" in user or "chandru" in user
 
 
 def _mt_guard():
     if not _mt_allowed():
-        return JSONResponse({"error": "Model Testing is only available to Siddharth."}, status_code=403)
+        return JSONResponse({"error": "Model Testing is only available to Chandru and Siddharth."}, status_code=403)
     return None
 
 
