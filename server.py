@@ -813,6 +813,11 @@ def clear_session():
 def progress():
     out = _progress_core()
     out["error"] = STATE.job_error      # non-empty => the last tagging job failed
+    # The rupee price in the activity log ("... tokens = Rs 0.0772") is for "chandru" only.
+    if "chandru" not in _session_user().lower() and out.get("log"):
+        import re
+        out["log"] = [re.sub(r"\s*=\s*Rs\s*[0-9.,]+|\s*\(price unknown for this model\)", "", l) if isinstance(l, str) else l
+                      for l in out["log"]]
     return out
 
 
