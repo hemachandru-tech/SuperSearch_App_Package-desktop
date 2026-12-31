@@ -192,5 +192,37 @@ def run_video(path, frames_dir, progress=None):
         if progress:
             progress(i + 1, len(frames))
     names = sorted(vp.select_players(all_results))   # existing final-name rule
+    picks, rule = _explain_picks(all_results, set(names))
     return {"kind": "video", "width": w, "height": h, "frames": out_frames, "names": names,
-            "sampled": len(frames)}
+            "sampled": len(frames), "picks": picks, "rule": rule, "total_frames": len(all_results)}
+
+
+def _explain_picks(all_results, picked):
+    """Show HOW the final names were chosen. The decision itself (`picked`) comes from the app's
+    own select_players(); this only counts frames per player and words the reason, e.g.
+    Dhoni 6 frames -> picked, Virat 1 frame -> skipped because a stronger player was present."""
+    from collections import Counter
+    from modules import frozen_config as FROZEN
+    weak_max = getattr(FROZEN, "VIDEO_PLAYER_WEAK_MAX_FRAMES", 2)
+    total = len(all_results)
+    counts = Counter()
+    for fr in all_results:
+        for n in {d["name"] for d in fr["detections"]}:      # a player counts once per frame
+            counts[n] += 1
+    rows = []
+    for n, c in counts.most_common():
+        if n in picked:
+            if total > 3 and c > weak_max:
+                why = f"seen in {c} of {total} frames: strong enough to keep"
+            elif total > 3:
+                why = f"seen in {c} of {total} frames: kept, because no player was seen in more than {weak_max} frames"
+            else:
+                why = f"seen in {c} of {total} frames: short video, everyone seen is kept"
+        else:
+            why = (f"seen in only {c} frame{'s' if c != 1 else ''}: skipped, because a stronger player "
+                   f"(seen in more than {weak_max} frames) was found")
+        rows.append({"name": n, "frames": c, "picked": n in picked, "reason": why})
+    rule = (f"A player counts once per frame. With more than 3 frames, anyone seen in only {weak_max} frame"
+            f"{'s' if weak_max != 1 else ''} or fewer is skipped when a stronger player (seen in more than "
+            f"{weak_max} frames) is present. Otherwise everyone seen is kept.")
+    return rows, rule

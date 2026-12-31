@@ -114,6 +114,27 @@ function MTResult({ sid, r, model }) {
           <tbody>{r.faces.map((f, i) => <tr key={i}><td style={{ paddingRight: 24 }}>{f.name}</td><td>{f.conf}%</td></tr>)}</tbody>
         </table>
       )}
+      {r.kind === 'video' && r.picks && r.picks.length > 0 && (
+        <div data-testid="mt-picks" style={{ marginTop: 14, padding: '14px 16px', borderRadius: 12, background: 'var(--surface-2)', maxWidth: 920 }}>
+          <div style={{ fontWeight: 650, marginBottom: 4 }}>How the names were picked</div>
+          <div style={{ fontSize: 12.5, color: 'var(--text-2)', marginBottom: 12, lineHeight: 1.55 }}>{r.rule}</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {r.picks.map(p => (
+              <div key={p.name} style={{ display: 'grid', gridTemplateColumns: 'minmax(130px,190px) minmax(90px,1fr) 92px minmax(200px,2fr)', gap: 12, alignItems: 'center', fontSize: 13 }}>
+                <span style={{ fontWeight: 600, opacity: p.picked ? 1 : 0.65 }}>{p.name === 'Unknown' ? 'Unknown (face not recognised)' : p.name}</span>
+                <span style={{ height: 8, borderRadius: 999, background: 'var(--surface-3)', overflow: 'hidden' }}>
+                  <i style={{ display: 'block', height: '100%', width: (p.frames / Math.max(r.total_frames || r.sampled || 1, 1) * 100) + '%',
+                              background: p.picked ? 'var(--accent)' : '#B9BDC9', borderRadius: 999 }} />
+                </span>
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}><b>{p.frames}</b> frame{p.frames === 1 ? '' : 's'}</span>
+                <span style={{ color: p.picked ? 'var(--ok, #2E9E6B)' : '#D94E57', fontWeight: 600 }}>
+                  {p.picked ? '✓ Picked' : '✗ Skipped'} <span style={{ fontWeight: 400, color: 'var(--text-2)' }}>· {p.reason}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {r.kind === 'video' && r.frames && (
         <div style={{ marginTop: 6, fontSize: 12.5, color: 'var(--text-2)' }}>
           Inference: {r.sampled} frames analysed, {r.frames.filter(f => f.faces.length).length} with a named player.
