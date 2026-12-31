@@ -58,6 +58,9 @@ rsync -a \
 # Fresh install: no API key (the user enters theirs in the app) and default settings.
 cp "$ROOT/.env.template" "$RES/app/.env.template"
 sed -E 's/^GEMINI_API_KEYS=.*/GEMINI_API_KEYS=/' "$ROOT/.env.template" > "$RES/app/.env"
+# macOS: open as a real native app window (WKWebView via pywebview), not a Chrome "app" window.
+# (APP_MODE=desktop in the template is for Windows/Edge.)
+sed -i '' -E 's/^APP_MODE=.*/APP_MODE=pywebview/' "$RES/app/.env" "$RES/app/.env.template"
 
 echo "==> [2/6] Bundling Python runtime"
 rsync -a "$CPY/" "$RES/runtime/cpython/"
@@ -104,7 +107,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>SuperSearch</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
