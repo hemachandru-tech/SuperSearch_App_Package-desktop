@@ -55,9 +55,38 @@ function TagScreen({ images, onIndexed }) {
   const [modelMsg, setModelMsg] = useState(null);        // { ok, text }
   const [modelBusy, setModelBusy] = useState(false);
   const modelFileRef = useRef(null);
+
+  // Model folder: choose a folder, see which model files in it are valid, use one for tagging.
+  const [mFolder, setMFolder] = useState({ folder: '', files: [] });
+  const loadMFolder = () => fetch('/api/models/folder').then(r => r.json()).then(d => { if (d && d.folder !== undefined) setMFolder(d); }).catch(() => {});
+  useEffect(() => { loadMFolder(); }, []);
+  async function chooseModelFolder() {
+    const picked = await window.openFolderPicker(mFolder.folder);
+    if (!picked) return;
+    setModelMsg(null);
+    try {
+      const r = await fetch('/api/models/folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folder: picked }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Could not open that folder');
+      setMFolder(d);
+    } catch (e) { setModelMsg({ ok: false, text: e.message }); }
+  }
+  async function useFromFolder(f) {
+    setModelBusy(true); setModelMsg(null);
+    try {
+      const r = await fetch('/api/models/use', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: f.path }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Could not use this model');
+      setNewModel(null);
+      setModelMsg({ ok: true, text: `Now using "${d.name}" for tagging. It is the new default.` });
+      loadModels(); loadMFolder();
+    } catch (e) { setModelMsg({ ok: false, text: e.message || 'Could not use this model.' }); }
+    finally { setModelBusy(false); }
+  }
   const loadModels = () => fetch('/api/models').then(r => r.json()).then(m => setModels(Array.isArray(m) ? m : [])).catch(() => {});
   useEffect(() => { loadModels(); }, []);
-  const activeModel = models.find(m => m.status === 'ACTIVE') || null;
+  const activeModel = models.find(m => m.status === 'ACTIVE') || models[0] || null;
+  const modelFolder = activeModel && activeModel.model_path ? activeModel.model_path.replace(/[\\/][^\\/]*$/, '') : '';
 
   async function addModelFile(file) {
     if (!file) return;
@@ -276,56 +305,6 @@ function TagScreen({ images, onIndexed }) {
           </p>
         )}
 
-        <div className="tag-card" style={{ marginBottom: 16 }}>
-          <div className="md-label" style={{ marginBottom: 8 }}>Player recognition model</div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <div className="field" style={{ flex: 2, minWidth: 220 }}>
-              <Icon name="faces" size={18} />
-              {activeModel ? (
-                <>
-                  <span style={{ background: 'var(--accent)', color: 'var(--on-accent, #1A1606)', borderRadius: 999,
-                                 padding: '3px 12px', fontWeight: 700, fontSize: 13 }} title="The model used for tagging">
-                    {activeModel.version_name}
-                  </span>
-                  <span style={{ marginLeft: 10, fontSize: 12, color: 'var(--text-3)' }}>
-                    Default{activeModel.players_count ? ` · ${activeModel.players_count} players` : ''}
-                  </span>
-                </>
-              ) : <span style={{ fontSize: 13 }}>Built-in model</span>}
-            </div>
-            {models.filter(m => m.status !== 'ACTIVE').length > 0 && (
-              <div className="field" style={{ flex: 1, minWidth: 170 }}>
-                <select value="" disabled={modelBusy}
-                        onChange={e => { const m = models.find(x => String(x.id) === e.target.value); if (m) useModel(m.id, m.version_name); }}
-                        style={{ width: '100%', background: 'transparent', border: 'none', color: 'inherit', outline: 'none', fontSize: 13 }}>
-                  <option value="">Switch to another model…</option>
-                  {models.filter(m => m.status !== 'ACTIVE').map(m => (
-                    <option key={m.id} value={m.id}>{m.version_name}{m.players_count ? ` (${m.players_count} players)` : ''}</option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <input ref={modelFileRef} type="file" accept=".joblib" style={{ display: 'none' }}
-                   onChange={e => addModelFile(e.target.files && e.target.files[0])} />
-            <button className="btn" disabled={modelBusy} onClick={() => modelFileRef.current && modelFileRef.current.click()}>
-              <Icon name="folder" size={16} /> {modelBusy ? 'Working…' : 'Choose model file…'}
-            </button>
-            {newModel && (
-              <button className="btn primary" disabled={modelBusy} onClick={() => useModel(newModel.id, newModel.name)}>
-                Use for tagging
-              </button>
-            )}
-          </div>
-          {modelMsg && (
-            <p role="status" style={{ margin: '10px 0 0', fontSize: 13, color: modelMsg.ok ? 'var(--ok, #2E9E6B)' : '#D94E57' }}>
-              {modelMsg.ok ? '✓ ' : '✗ '}{modelMsg.text}
-            </p>
-          )}
-          <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--text-3)' }}>
-            The highlighted model is the default used for tagging. Using a new model file makes it the new default. Only use model files you trust.
-          </p>
-        </div>
-
         <div className="tag-card">
           <div className="md-label" style={{ marginBottom: 8 }}>Folder or files to tag</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -411,6 +390,86 @@ function TagScreen({ images, onIndexed }) {
             </div>
           </div>
         )}
+
+        <div className="tag-card" style={{ marginTop: 16 }}>
+          <div className="md-label" style={{ marginBottom: 8 }}>Player recognition model</div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="field" style={{ flex: 2, minWidth: 220 }}>
+              <Icon name="faces" size={18} />
+              {activeModel ? (
+                <>
+                  <span style={{ background: 'var(--accent)', color: 'var(--on-accent, #1A1606)', borderRadius: 999,
+                                 padding: '3px 12px', fontWeight: 700, fontSize: 13 }} title="The model used for tagging">
+                    {activeModel.version_name}
+                  </span>
+                  <span style={{ marginLeft: 10, fontSize: 12, color: 'var(--text-3)' }}>
+                    Default{activeModel.players_count ? ` · ${activeModel.players_count} players` : ''}
+                  </span>
+                </>
+              ) : <span style={{ fontSize: 13 }}>Built-in model</span>}
+            </div>
+            {models.filter(m => m.status !== 'ACTIVE').length > 0 && (
+              <div className="field" style={{ flex: 1, minWidth: 170 }}>
+                <select value="" disabled={modelBusy}
+                        onChange={e => { const m = models.find(x => String(x.id) === e.target.value); if (m) useModel(m.id, m.version_name); }}
+                        style={{ width: '100%', background: 'transparent', border: 'none', color: 'inherit', outline: 'none', fontSize: 13 }}>
+                  <option value="">Switch to another model…</option>
+                  {models.filter(m => m.status !== 'ACTIVE').map(m => (
+                    <option key={m.id} value={m.id}>{m.version_name}{m.players_count ? ` (${m.players_count} players)` : ''}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <input ref={modelFileRef} type="file" accept=".joblib" style={{ display: 'none' }}
+                   onChange={e => addModelFile(e.target.files && e.target.files[0])} />
+            <button className="btn" disabled={modelBusy} onClick={() => modelFileRef.current && modelFileRef.current.click()}>
+              <Icon name="folder" size={16} /> {modelBusy ? 'Working…' : 'Choose model file…'}
+            </button>
+            {newModel && (
+              <button className="btn primary" disabled={modelBusy} onClick={() => useModel(newModel.id, newModel.name)}>
+                Use for tagging
+              </button>
+            )}
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12.5, color: 'var(--text-3)', flex: 1, minWidth: 200, wordBreak: 'break-all' }} title={mFolder.folder}>
+                <Icon name="folder" size={13} /> Model folder: <span style={{ fontFamily: 'var(--font-mono)' }}>{mFolder.folder || modelFolder || '-'}</span>
+              </span>
+              <button className="btn" disabled={modelBusy} onClick={chooseModelFolder}>
+                <Icon name="folder" size={16} /> Choose model folder...
+              </button>
+            </div>
+            {mFolder.files && mFolder.files.length > 0 ? (
+              <div data-testid="model-folder-list" style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {mFolder.files.map(f => (
+                  <div key={f.path} style={{ display: 'grid', gridTemplateColumns: 'minmax(150px,2fr) minmax(120px,2fr) 90px', gap: 12, alignItems: 'center',
+                                             fontSize: 13, padding: '8px 12px', borderRadius: 10, background: 'var(--surface-2)' }}>
+                    <span style={{ fontWeight: 600, opacity: f.valid ? 1 : 0.6, wordBreak: 'break-word' }} title={f.path}>{f.name}</span>
+                    <span style={{ color: f.valid ? 'var(--text-2)' : '#D94E57', fontSize: 12.5 }}>
+                      {f.valid ? `${f.players} players · ${f.size_mb} MB` : f.error}
+                    </span>
+                    {f.active
+                      ? <span style={{ color: 'var(--ok, #2E9E6B)', fontWeight: 700 }}>✓ In use</span>
+                      : f.valid
+                        ? <button className="btn sm" disabled={modelBusy} onClick={() => useFromFolder(f)}>Use</button>
+                        : <span style={{ color: 'var(--text-3)', fontSize: 12 }}>Can't use</span>}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p style={{ margin: '10px 0 0', fontSize: 12.5, color: 'var(--text-3)' }}>No model files (.joblib) found in this folder.</p>
+            )}
+          </div>
+          {modelMsg && (
+            <p role="status" style={{ margin: '10px 0 0', fontSize: 13, color: modelMsg.ok ? 'var(--ok, #2E9E6B)' : '#D94E57' }}>
+              {modelMsg.ok ? '✓ ' : '✗ '}{modelMsg.text}
+            </p>
+          )}
+          <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--text-3)' }}>
+            The highlighted model is the default used for tagging. Using a new model file makes it the new default. Only use model files you trust.
+          </p>
+        </div>
 
         <div className="tag-card" style={{ marginTop: 16 }}>
           <div className="md-label" style={{ marginBottom: 8 }}>Gemini API Settings</div>

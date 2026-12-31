@@ -1406,9 +1406,29 @@ def api_delete_sample(sample_id: int):
     STATE.db.delete_training_sample(sample_id)
     return JSONResponse({"status": "ok"})
 
+def _ensure_default_model():
+    """Register the shipped player-recognition model as the ACTIVE default when none is registered
+    (first launch, or an earlier start-up registration that was skipped)."""
+    try:
+        v6 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "Player Recognition Model V6.joblib")
+        if os.path.exists(v6) and not STATE.db.get_models():
+            import joblib as _jl
+            d = _jl.load(v6)
+            mid = STATE.db.add_model("Player Recognition Model V6", len(d["label_encoder"].classes_),
+                                     len(d.get("labels", [])), v6, "{}", "PREVIOUS")
+            STATE.db.activate_model(mid)
+            print("[SERVER] Registered shipped model V6 as active.")
+    except Exception as e:
+        print(f"[SERVER] default model registration failed: {e}")
+
+
 @app.get("/api/models")
 def api_get_models():
-    return JSONResponse(STATE.db.get_models())
+    models = STATE.db.get_models()
+    if not models:
+        _ensure_default_model()
+        models = STATE.db.get_models()
+    return JSONResponse(models)
 
 _MODEL_PLAYERS_CACHE = {}
 
@@ -1467,7 +1487,8 @@ def api_get_active_model():
             mtime = os.path.getmtime(FACE_MODEL_PATH)
             return JSONResponse({
                 "id": "legacy",
-                "version_name": "Existing / Legacy Model",
+                "version_name": os.path.splitext(os.path.basename(FACE_MODEL_PATH))[0],
+                "model_path": FACE_MODEL_PATH,
                 "players_count": players,
                 "samples_count": samples,
                 "created_at": datetime.datetime.fromtimestamp(mtime).isoformat(),
@@ -1610,6 +1631,117 @@ async def api_upload_model(request: Request, name: str = Query(...)):
     label = os.path.splitext(os.path.basename(dest))[0]
     mid = STATE.db.add_model(label, players, samples, dest, "{}", "PREVIOUS")
     return {"ok": True, "id": mid, "name": label, "players": players, "samples": samples}
+
+
+# -------------------------------------------------------------------------
+# Model folder: pick a folder, see which model files in it are valid, use one
+# -------------------------------------------------------------------------
+def _model_folder_default():
+    """The folder shown on the model card: the one the user chose, else the active model's folder."""
+    import json
+    try:
+        with open(STATE._state_file, encoding="utf-8") as f:
+            saved = (json.load(f) or {}).get("model_folder", "")
+        if saved and os.path.isdir(saved):
+            return saved
+    except Exception:
+        pass
+    for m in STATE.db.get_models():
+        if m.get("status") == "ACTIVE" and m.get("model_path") and os.path.isdir(os.path.dirname(m["model_path"])):
+            return os.path.dirname(m["model_path"])
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
+
+
+def _model_folder_save(folder):
+    import json
+    state = {}
+    try:
+        if os.path.exists(STATE._state_file):
+            with open(STATE._state_file, encoding="utf-8") as f:
+                state = json.load(f) or {}
+    except Exception:
+        state = {}
+    state["model_folder"] = folder
+    with open(STATE._state_file, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+
+
+def _model_folder_listing(folder):
+    """Every .joblib in the folder, each checked: valid player-recognition model or not."""
+    import glob
+    active = next((m for m in STATE.db.get_models() if m.get("status") == "ACTIVE"), None)
+    active_real = os.path.realpath(active["model_path"]) if active and active.get("model_path") else ""
+    files = []
+    for f in sorted(glob.glob(os.path.join(folder, "*.joblib")))[:30]:
+        item = {"name": os.path.splitext(os.path.basename(f))[0], "path": f,
+                "size_mb": round(os.path.getsize(f) / 1e6, 1),
+                # in use if it is the active file itself, or the app's own copy of it (same name)
+                "active": os.path.realpath(f) == active_real
+                          or bool(active and active.get("version_name") == os.path.splitext(os.path.basename(f))[0])}
+        try:
+            item["players"], item["samples"] = _check_recognition_model(f)
+            item["valid"] = True
+        except ValueError as e:
+            item["valid"], item["error"] = False, str(e)
+        files.append(item)
+    return {"folder": folder, "files": files}
+
+
+@app.get("/api/models/folder")
+def api_model_folder():
+    return _model_folder_listing(_model_folder_default())
+
+
+@app.post("/api/models/folder")
+def api_model_folder_set(payload: dict = Body(...)):
+    folder = (payload.get("folder") or "").strip()
+    if not folder or not os.path.isdir(folder):
+        return JSONResponse({"error": "That folder was not found."}, status_code=400)
+    _model_folder_save(folder)
+    return _model_folder_listing(folder)
+
+
+@app.post("/api/models/use")
+def api_model_use(payload: dict = Body(...)):
+    """Use a model file found in the chosen folder for tagging (it becomes the new default)."""
+    import shutil
+    path = (payload.get("path") or "").strip()
+    if not path.lower().endswith(".joblib") or not os.path.isfile(path):
+        return JSONResponse({"error": "Model file not found."}, status_code=400)
+    try:
+        players, samples = _check_recognition_model(path)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    try:
+        real = os.path.realpath(path)
+        models_now = STATE.db.get_models()
+        mid = next((m["id"] for m in models_now if m.get("model_path") and os.path.realpath(m["model_path"]) == real), None)
+        label = os.path.splitext(os.path.basename(path))[0]
+        if mid is None:                           # same name + same size already registered: reuse it
+            same = next((m for m in models_now if m["version_name"] == label and m.get("model_path")
+                         and os.path.exists(m["model_path"]) and os.path.getsize(m["model_path"]) == os.path.getsize(path)), None)
+            if same:
+                mid = same["id"]
+        if mid is None:                           # new model: copy into the app's own folder so it keeps working
+            taken = {m["version_name"] for m in models_now}
+            base_label, n = label, 2
+            while label in taken:                 # model names must be unique
+                label = f"{base_label} ({n})"
+                n += 1
+            dest_dir = paths.data_path("models_added")
+            os.makedirs(dest_dir, exist_ok=True)
+            dest = os.path.join(dest_dir, os.path.basename(path))
+            if os.path.exists(dest):
+                stem, ext = os.path.splitext(os.path.basename(path))
+                dest = os.path.join(dest_dir, f"{stem}_{int(time.time())}{ext}")
+            shutil.copy2(path, dest)
+            mid = STATE.db.add_model(label, players, samples, dest, "{}", "PREVIOUS")
+        res = api_activate_model(mid)             # the app's own checks + switch of the default
+        if getattr(res, "status_code", 200) != 200:
+            return res
+        return {"ok": True, "id": mid, "name": label, "players": players}
+    except Exception as e:
+        return JSONResponse({"error": f"Could not use this model: {e}"}, status_code=500)
 
 
 @app.post("/api/samples/extract")
